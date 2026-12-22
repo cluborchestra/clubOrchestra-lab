@@ -17,6 +17,12 @@ function clone(v) {
   return JSON.parse(JSON.stringify(v));
 }
 
+// Records that a task has needed the owner. Never removed, not by completion or a human reset.
+function rememberOwnerTask(s, task_id, category) {
+  s.owner_tasks = s.owner_tasks || []; // state files from before this rule
+  if (!s.owner_tasks.some((t) => t.task_id === task_id)) s.owner_tasks.push({ task_id, category });
+}
+
 // One approval id per exact content: a re-worded or widened handoff gets a new id, a new request and a
 // new issue. The full digest is checked too (_handoffApproval).
 function approvalIdFor(handoff) {
@@ -234,9 +240,11 @@ class ControlPlane {
 
     // Escalation rule: AUTO or OWNER. The policy floor (by action, in code) can only be raised by the
     // planner, never lowered; an unclassifiable decision is OWNER (fail closed).
-    const decision = decide(handoff, await this._plannerClassification(handoff));
+    const before = (s.owner_tasks || []).find((t) => t.task_id === handoff.task_id) || null;
+    const decision = decide(handoff, await this._plannerClassification(handoff), before);
     note({ kind: 'decision', task_id: handoff.task_id, actor: decision.decided_by === 'planner' ? 'planner' : this.actor, decision: decision.class, category: decision.category, decided_by: decision.decided_by, reason: decision.reason });
     if (decision.class === 'OWNER') {
+      rememberOwnerTask(s, handoff.task_id, decision.category);
       const id = approvalIdFor(handoff);
       const approval = this.store.readApproval(id);
       const answer = this._handoffApproval(approval, handoff);
@@ -465,6 +473,7 @@ class ControlPlane {
       tx('BLOCKED', { event_id: ev.event_id, task_id: ev.task_id, reason: `owner denied protected-path change ${id}` });
       return;
     }
+    rememberOwnerTask(s, ev.task_id, 'security');
     note({ kind: 'protected_paths_touched', event_id: ev.event_id, task_id: ev.task_id, actor: this.actor, sha: ev.sha, files });
     Object.assign(s, { held: { event: clone(ev), approval_id: id }, current_owner: 'human', next_safe_action: `await owner decision ${id} (security: protected paths)` });
     tx('WAITING_APPROVAL', { event_id: ev.event_id, task_id: ev.task_id, reason: `OWNER/security (policy): protected paths touched: ${files.join(', ')}` });

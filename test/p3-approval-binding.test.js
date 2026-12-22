@@ -123,3 +123,58 @@ test('a handoff too large to show in full is refused; the longest legal task id 
   assert.equal(long.cp.state().status, 'WAITING_APPROVAL');
   assert.deepEqual(markers(long.issues.list()[0].body), [pendingId(long)]);
 });
+
+// ---- once OWNER, always OWNER ---------------------------------------------------------------------------
+// 'implement' is not on the policy floor: only the planner's own classification sends it to the owner.
+function setupClassified(name, { script } = {}) {
+  const dir = tmpDir(name);
+  const step = { task_id: 'CO-B-002', action: 'implement', objective: 'Add a new feature', owner: { category: 'scope', reason: 'new feature' } };
+  const planner = new SimPlanner({ plan: [step] });
+  const worker = new SimWorker({ script });
+  const cp = new ControlPlane({ dir, planner, worker }).init();
+  return { dir, cp, planner, worker, step, issues: new OwnerIssueOutbox(dir) };
+}
+const lastDecision = (s) => s.cp.store.readAudit().filter((e) => e.kind === 'decision').pop();
+
+test('once OWNER, always OWNER: a retry the planner now calls AUTO still waits for the owner', async () => {
+  const s = setupClassified('sticky-retry', { script: { 'CO-B-002': ['FAIL', 'PASS'] } });
+  await s.cp.start();
+  await s.cp.run();
+  decide(s, pendingId(s));
+  delete s.step.owner; // the planner changes its mind ...
+  s.step.objective = 'Add a new feature and more'; // ... and the content
+  await s.cp.run();
+  assert.deepEqual(s.worker.calls, ['CO-B-002']); // only the approved attempt ran
+  assert.equal(s.cp.state().status, 'WAITING_APPROVAL');
+  const d = lastDecision(s);
+  assert.deepEqual([d.decision, d.category, d.decided_by], ['OWNER', 'scope', 'policy']);
+  assert.match(s.issues.list().find((r) => r.approval_id === pendingId(s)).body, /needed the owner before/);
+  decide(s, pendingId(s));
+  assert.equal((await s.cp.run()).state.status, 'COMPLETE');
+});
+
+test('once OWNER, always OWNER: it survives a denial, a human reset and a restart', async () => {
+  const s = setupClassified('sticky-reset');
+  await s.cp.start();
+  await s.cp.run();
+  decide(s, pendingId(s), { status: 'denied' });
+  assert.equal((await s.cp.run()).state.status, 'BLOCKED');
+  delete s.step.owner;
+  s.step.objective = 'Add the denied feature, reworded';
+  const cp = new ControlPlane({ dir: s.dir, planner: s.planner, worker: s.worker }); // fresh instance, same files
+  await cp.humanReset({ by: 'Asi' });
+  await cp.start();
+  assert.equal((await cp.run()).state.status, 'WAITING_APPROVAL');
+  assert.deepEqual(s.worker.calls, []);
+});
+
+test('once OWNER, always OWNER: state files from before the rule still work, other tasks stay AUTO', async () => {
+  const s = setupClassified('sticky-old-state');
+  delete s.step.owner;
+  const st = s.cp.state();
+  delete st.owner_tasks;
+  assert.equal(s.cp.store.commit('test', st.version, st).ok, true);
+  await s.cp.start();
+  assert.equal((await s.cp.run()).state.status, 'COMPLETE');
+  assert.deepEqual(s.cp.state().owner_tasks || [], []);
+});

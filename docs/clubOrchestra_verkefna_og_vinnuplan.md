@@ -121,6 +121,7 @@ athugasemdar á að vera `/approve` eða `/deny`.
 - **Allt annað:** hunsað og skráð í audit.
 - **Bundið við innihald:** samþykki gildir aðeins fyrir nákvæmlega það handoff sem issue-ið sýnir
   (sha256). Breytist verkið þarf nýtt samþykki.
+  Verk sem hefur einu sinni þurft samþykki eiganda þarf það alltaf, líka þótt planner merki það `AUTO`.
 - **Varaleið:** approval-skráin sjálf.
 
 **Worker-CLI** (`.github/workflows/worker.yml`, beinagrind; óvirk þar til `WORKER_ENABLED`):

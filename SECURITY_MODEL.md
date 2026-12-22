@@ -233,6 +233,9 @@ example). This is intentional, not a counting error:
     approval with a missing or different digest does not count;
   - after approval the control plane dispatches the approved handoff itself; the planner is not asked
     again. A retry with other content needs a new approval;
+  - a task that has needed the owner once always does (`owner_tasks` in the state): the planner cannot
+    call it AUTO on a retry, after a denial or after a reset. The rule follows the `task_id`: the same
+    work under a new id is classified afresh;
   - the issue shows every field of the handoff uncut. Invisible and bidi characters are shown as
     escapes, long lines are wrapped, and planner text cannot close the block or forge the marker. A
     handoff too large to show in full is BLOCKED.

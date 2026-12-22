@@ -138,8 +138,8 @@
   },
   "tests": {
     "local": {
-      "total": 178,
-      "passed": 178,
+      "total": 182,
+      "passed": 182,
       "failed": 0,
       "branch": "fix/co-p3-free-002-worker-isolation",
       "network_trap": true

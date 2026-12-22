@@ -248,5 +248,10 @@ gat því samþykkt eitt verk en annað farið í gang, og issue-ið sýndi ekki
 **Staðfesting:** fimm ný próf (`test/p3-approval-binding.test.js`) féllu á eldri kóða og standast nú.
 `npm test` → **178/178**. Ekkert módelkall. Ekki prófað á GitHub.
 
+**Viðbót, einu sinni OWNER, alltaf OWNER:** planner gat merkt verk `AUTO` í endurtilraun þótt það hefði
+áður þurft samþykki. Nú geymir staðan (`owner_tasks`) hvaða verk hafa þurft eiganda, og reglan lifir af
+höfnun, `reset` og endurræsingu. Hún fylgir `task_id`: sama vinna undir nýju auðkenni er flokkuð upp á
+nýtt. Fjögur ný próf; `npm test` → **182/182**.
+
 ## Push
 - `feat/co-p3-free-002`.

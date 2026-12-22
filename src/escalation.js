@@ -6,9 +6,11 @@
 //   AUTO (white noise, handled without the owner): code fixes, tests, retries, CI failures,
 //   refactors within scope.
 //
-// Two sources, and the stricter one wins:
+// Three sources, and the stricter one wins:
 //   1. policy floor (code, not the planner): some actions are always OWNER;
 //   2. the planner's classification of the task.
+//   3. history: a task that has needed the owner once always does (state.owner_tasks), so a planner
+//      cannot turn it into AUTO on a retry, after a denial or after a reset.
 // A planner can raise AUTO to OWNER, never lower a policy OWNER to AUTO. A classification that is
 // missing, malformed or uses an unknown class/category becomes OWNER / 'uncertain'.
 const { POLICY } = require('./policy');
@@ -37,10 +39,14 @@ function plannerDecision(raw) {
   return { class: 'OWNER', category: raw.category, reason, decided_by: 'planner' };
 }
 
-function decide(handoff, rawPlannerDecision) {
+// before: { category } if this task id has needed the owner before, else null.
+function decide(handoff, rawPlannerDecision, before = null) {
   const floor = policyFloor(handoff);
   const planner = plannerDecision(rawPlannerDecision);
   if (floor) return planner.class === 'OWNER' && planner.decided_by === 'planner' ? { ...floor, reason: `${floor.reason}; planner: ${planner.category}: ${planner.reason}` } : floor;
+  if (planner.class === 'AUTO' && before) {
+    return { class: 'OWNER', category: before.category, reason: `policy: this task needed the owner before (${before.category})`, decided_by: 'policy' };
+  }
   return planner;
 }
 

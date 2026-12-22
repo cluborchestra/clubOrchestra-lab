@@ -158,6 +158,18 @@ test('protected end to end: worker secretly touches .github -> held as OWNER/sec
   assert.ok(transitions(loop.cp).includes('WAITING_APPROVAL->WAITING_EVENT'));
 });
 
+test('protected end to end: a task that touched protected paths needs the owner again on every retry', async () => {
+  const loop = createLocalLoop({ root: tmpDir('pp-sticky'), sneakyPath: { 'CO-SIM-001': '.github/workflows/sneaky.yml' } });
+  await loop.cp.start();
+  const r = await pump(loop);
+  const a = loop.cp.store.readApproval(r.state.held.approval_id);
+  loop.cp.store.writeApproval({ ...a, status: 'approved', approved_by: 'cluborchestra' });
+  loop.planner.rejectReviews = ['CO-SIM-001']; // the review fails, so the (AUTO) task is planned again
+  assert.equal((await pump(loop)).state.status, 'WAITING_APPROVAL');
+  assert.deepEqual(loop.worker.calls, ['CO-SIM-001']);
+  assert.deepEqual(loop.cp.state().owner_tasks, [{ task_id: 'CO-SIM-001', category: 'security' }]);
+});
+
 test('protected end to end: denied -> BLOCKED; diff unavailable -> BLOCKED (fail closed); the planner cannot soften it', async () => {
   const loop = createLocalLoop({ root: tmpDir('pp-deny'), sneakyPath: { 'CO-SIM-001': 'src/escalation.js' } });
   await loop.cp.start();

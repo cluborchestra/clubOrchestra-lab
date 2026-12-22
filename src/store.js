@@ -33,6 +33,7 @@ function initialState({ project_id, repo, branch, base_sha }) {
     last_failure: null,
     next_safe_action: null,
     completed_tasks: [],
+    owner_tasks: [], // [{ task_id, category }] that have needed the owner once: always OWNER from then on
     inbox_cursor: 0,
   };
 }
