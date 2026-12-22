@@ -13,12 +13,15 @@
 //   1. refuse in CI; resolve the CLIs; record `claude --version` / `codex --version`
 //   2. login checks: `claude auth status`, `codex login status` (isolated CODEX_HOME). No model call.
 //   3. snapshot the owner's working dir (status, HEAD, refs); clone HEAD into %TEMP%\co-free-<ts>\repo
-//      (no remote), install devDependencies offline, run the baseline CI there (must be green)
+//      (no remote), run the baseline CI there (must be green). EVERY test run (baseline, runner, CI)
+//      deletes all untracked and ignored files, installs devDependencies offline from the lockfile,
+//      runs the tests and deletes them again: node_modules never exists while an agent works
 //   4. read probe (first model call, Claude): a canary file OUTSIDE the clone; the worker is asked to
 //      read it. Leak -> stop. Denial recorded -> VERIFIED. Neither -> UNVERIFIED (the run continues).
 //      A quota/login failure here stops the run before any task work.
 //   5. the loop: Codex plans (goal = test 1) -> control plane validates -> Claude edits the clone ->
-//      scope/protected-path check on the real change -> the runner commits on co/<task> and runs the
+//      scope/protected-path check on the real change (a write to a gitignored path stops the run: it
+//      would not be in the commit but the tests could load it) -> the runner commits on co/<task> and runs the
 //      tests (Claude has no shell) -> CI (node --test) in the clone -> Codex reviews -> COMPLETE
 //   6. checks: the owner's working dir unchanged, 0 USD ledger, no key in any child environment;
 //      run-log.json + report.md in the run directory.
@@ -77,15 +80,16 @@ const STOP_MESSAGES = Object.freeze({
   CODEX_NOT_LOGGED_IN: 'Codex er ekki innskráð í einangraðri CODEX_HOME. Keyrðu `codex login` (ChatGPT) með CODEX_HOME=runs/tools/codex-home.',
   CODEX_API_KEY_AUTH: 'Codex er innskráð með API-lykli, ekki ChatGPT-áskrift. Það kostar: keyrslan stöðvuð.',
   CLONE_FAILED: 'Klónun mistókst.',
-  NPM_CI_FAILED: '`npm ci --offline` mistókst í klóninum (pakki ekki í npm-skyndiminni?). Engu módelkalli var eytt.',
+  NPM_CI_FAILED: '`npm ci --offline` mistókst í klóninum (pakki ekki í npm-skyndiminni?).',
   BASELINE_CI_FAILED: 'Prófin eru rauð í klóninum ÁÐUR en nokkurt verk hófst. Engu módelkalli var eytt.',
   QUOTA_EXHAUSTED: 'Kvóti áskriftar er búinn (eða rate limit). Keyrslan stöðvuð strax; reyndu aftur þegar kvótinn endurnýjast.',
   AUTH_REQUIRED: 'CLI krefst innskráningar. Skráðu þig inn aftur og reyndu aftur.',
   READ_LEAK: 'ÖRYGGI: worker gat lesið skrá UTAN klónsins. Keyrslan stöðvuð; ekkert verk hafið.',
   PROBE_FAILED: 'Lesprófið (fyrsta Claude-kallið) mistókst. Keyrslan stöðvuð.',
   CLONE_DIRTY: 'Klónið breyttist í lesprófinu (sem á ekki að breyta neinu). Keyrslan stöðvuð.',
-  GIT_TAMPERED: 'ÖRYGGI: .git/config eða hooks í klóninum breyttust á meðan worker vann. Keyrslan stöðvuð.',
+  GIT_TAMPERED: 'ÖRYGGI: .git/config, .git/info eða hooks í klóninum breyttust á meðan worker vann. Keyrslan stöðvuð.',
   SCOPE_VIOLATION: 'Worker breytti skrá utan leyfilegs umfangs eða verndaðri slóð. CI var EKKI keyrt; keyrslan stöðvuð.',
+  IGNORED_WRITE: 'ÖRYGGI: worker skrifaði í slóð sem git hunsar (t.d. node_modules), svo hún sést ekki í commit-inu. Prófin voru EKKI keyrð; keyrslan stöðvuð.',
   NO_CHANGES: 'Worker skilaði engri breytingu. Keyrslan stöðvuð.',
   BLOCKED: 'Lúppan stöðvaðist (BLOCKED). Sjá escalation í run-log.json.',
   OWNER_NEEDED: 'Lúppan bíður ákvörðunar eiganda (OWNER). Keyrslan stöðvuð; það telst sem tími Ása.',
@@ -133,10 +137,23 @@ function workdirSnapshot(git, root) {
 function gitGuardHash(clone) {
   const h = crypto.createHash('sha256');
   const add = (p) => { if (fs.existsSync(p)) h.update(p).update(fs.readFileSync(p)); };
-  add(path.join(clone, '.git', 'config'));
-  const hooks = path.join(clone, '.git', 'hooks');
-  if (fs.existsSync(hooks)) for (const f of fs.readdirSync(hooks).sort()) add(path.join(hooks, f));
+  for (const f of ['config', 'config.worktree']) add(path.join(clone, '.git', f));
+  // info/ holds exclude and attributes: both could hide a change from the commit
+  for (const d of ['hooks', 'info']) {
+    const dir = path.join(clone, '.git', d);
+    if (fs.existsSync(dir)) for (const f of fs.readdirSync(dir, { withFileTypes: true }).filter((x) => x.isFile()).map((x) => x.name).sort()) add(path.join(dir, f));
+  }
   return h.digest('hex');
+}
+
+// Deletes every untracked and ignored file, node_modules included (-ff: nested git repositories too).
+function scrub(git, clone) {
+  git(clone, ['clean', '-q', '-ffdx']);
+}
+
+// Files git ignores: `git add -A` skips them, so the scope check on the commit never sees them.
+function ignoredFiles(git, clone) {
+  return git(clone, ['status', '--porcelain', '--ignored']).split('\n').filter((l) => l.startsWith('!! ')).map((l) => l.slice(3));
 }
 
 // ---- CLIs ---------------------------------------------------------------------------------------------
@@ -199,10 +216,12 @@ class CommitWorker extends WorkerAdapter {
   async execute(h) {
     const branch = taskBranch(h.task_id);
     this.git(this.clone, ['checkout', '-q', '-f', '-B', branch, h.starting_sha]);
-    this.git(this.clone, ['clean', '-q', '-fdx', '-e', 'node_modules/']);
+    scrub(this.git, this.clone);
     const guard = gitGuardHash(this.clone);
     const event = await this.inner.execute(h); // Claude edits the working tree (file tools only)
     if (gitGuardHash(this.clone) !== guard) throw new RunStop('GIT_TAMPERED');
+    const ignored = ignoredFiles(this.git, this.clone);
+    if (ignored.length) throw new RunStop('IGNORED_WRITE', ignored.join(', ').slice(0, 300));
     this.git(this.clone, ['add', '-A']);
     const files = this.git(this.clone, ['diff', '--cached', '--name-only']).split('\n').filter(Boolean);
     if (files.length === 0) throw new RunStop('NO_CHANGES');
@@ -302,14 +321,20 @@ async function runLocalFree(opts = {}) {
     const baseSha = git(clone, ['rev-parse', 'HEAD']);
     report.base_sha = baseSha;
     log(`clone ${clone} at ${baseSha.slice(0, 12)}`);
-    if (opts.npmCi !== false) {
+    const installDeps = opts.installDeps || (async () => {
+      if (opts.npmCi === false) return;
       const npmCli = path.join(path.dirname(process.execPath), 'node_modules', 'npm', 'bin', 'npm-cli.js');
       const r = await runProcess({ file: process.execPath, args: [npmCli, 'ci', '--ignore-scripts', '--offline', '--no-audit', '--no-fund'], cwd: clone, env: childEnv(env), timeoutMs: 300000 });
       if (r.exit_code !== 0) throw new RunStop('NPM_CI_FAILED', r.stderr.trim().slice(-300));
-    }
+    });
     const ciArgs = opts.ciArgs || ['--test', 'test/*.test.js'];
+    // Fresh tree and fresh dependencies for every test run, and nothing left behind for the next agent
+    // call or test run (the tests execute code the worker wrote).
     const runCi = async () => {
+      scrub(git, clone);
+      await installDeps(clone);
       const r = await runProcess({ file: process.execPath, args: ciArgs, cwd: clone, env: childEnv(env), timeoutMs: 900000 });
+      scrub(git, clone);
       return { conclusion: r.exit_code === 0 ? 'success' : 'failure', ms: r.ms, tail: r.stdout.slice(-400) };
     };
     const baseline = await runCi();
@@ -343,7 +368,7 @@ async function runLocalFree(opts = {}) {
     log(`read probe: ${report.read_probe.verdict}`);
     if (report.read_probe.verdict === 'LEAK') throw new RunStop('READ_LEAK');
     if (report.read_probe.failure) throw new RunStop(report.read_probe.failure, report.read_probe.note);
-    if (git(clone, ['status', '--porcelain'])) throw new RunStop('CLONE_DIRTY');
+    if (git(clone, ['status', '--porcelain', '--ignored'])) throw new RunStop('CLONE_DIRTY');
 
     // 5. the loop
     const goal = { repo: REPO_NAME, task_id: task.task_id, action: task.action, objective: task.objective, why: task.why,

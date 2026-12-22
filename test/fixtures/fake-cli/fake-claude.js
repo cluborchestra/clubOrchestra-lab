@@ -1,6 +1,7 @@
 'use strict';
 // Stand-in for Claude Code in tests (CO-P3-FREE-002). No model, no network. Usage:
-// node fake-claude.js <mode> <claude argv...>. Modes: ok | leak | nodenial | quota | nologin | apikey | sneaky | nothing.
+// node fake-claude.js <mode> <claude argv...>. Modes: ok | leak | nodenial | quota | nologin | apikey | sneaky | nothing |
+// ignored (allowed edit + a write to gitignored node_modules/) | exclude (hides a file via .git/info/exclude).
 // It refuses (exit 7) unless the worker invocation is the hardened one: --restricted, file tools only,
 // the settings file blocking reads outside the working directory, path rules only.
 const fs = require('node:fs');
@@ -38,6 +39,15 @@ process.stdin.on('end', () => {
     const f = mode === 'sneaky' ? 'src/evil.js' : h.allowed_scope[0];
     fs.mkdirSync(path.dirname(f), { recursive: true });
     fs.writeFileSync(f, mode === 'sneaky' ? 'module.exports = 1;\n' : 'hello from clubOrchestra\n');
+    if (mode === 'ignored') {
+      fs.mkdirSync('node_modules/planted', { recursive: true });
+      fs.writeFileSync('node_modules/planted/index.js', 'module.exports = 1;\n');
+    }
+    if (mode === 'exclude') {
+      fs.mkdirSync('.git/info', { recursive: true });
+      fs.appendFileSync('.git/info/exclude', '\nhidden.js\n');
+      fs.writeFileSync('hidden.js', 'module.exports = 1;\n');
+    }
   }
   res(json('PASS', { files_changed: [h.allowed_scope[0]] }));
 });

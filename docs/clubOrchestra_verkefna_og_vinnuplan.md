@@ -258,7 +258,7 @@ Staðfest 2026-10-05 úr git og opinberu GitHub API.
 | PRE3 | ACCEPTED (PM 2026-10-06), með skilyrðinu PRE3b | 23 ný próf; `gitDiff.js`-undanþágan og WAITING_EVENT ⇄ WAITING_APPROVAL samþykkt |
 | PRE3b | ACCEPTED (PM 2026-10-06) | 3 ný próf; 146/146 |
 | CO-P3-FREE-001 | ACCEPTED (PM 2026-10-07) | 9 ný próf; 155/155 |
-| CO-P3-FREE-002 | Í QA | 16 ný próf; allt 171/171 grænt; próf 1 ekki keyrt (Ási ræsir) |
+| CO-P3-FREE-002 | Í QA | 18 ný próf; allt 173/173 grænt; próf 1 ekki keyrt (Ási ræsir) |
 
 **Prófaregla:** hvert prófaferli hefur nettilgildru (`test/support/no-network.js`). Í `src/` er
 hvorki `process.env` né `fetch(` (offline-próf).

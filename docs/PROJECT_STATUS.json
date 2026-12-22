@@ -1,6 +1,6 @@
 {
   "status_schema_version": 1,
-  "updated_at": "2026-10-07",
+  "updated_at": "2026-12-22",
   "project": "clubOrchestra",
   "canonical_plan": "docs/clubOrchestra_verkefna_og_vinnuplan.md",
   "repository": "https://github.com/cluborchestra/clubOrchestra-lab",
@@ -132,16 +132,16 @@
       "local_real_run": "READY; test 1 not run (owner starts it after logging in)",
       "evidence": "evidence/CO-P3-FREE-002.md",
       "live_runner": "src/agents/live.js (mode local-subscription only; refuses CI; env allowlist)",
-      "run_script": "harness/run-local-free.js (--start required; login checks; quota stop; read probe; disposable clone in %TEMP%)",
+      "run_script": "harness/run-local-free.js (--start required; login checks; quota stop; read probe; disposable clone in %TEMP%; clean tree + fresh offline install per test run; IGNORED_WRITE stop)",
       "read_outside_clone": "design + fake-CLI tests; live proof = read probe in test 1 (VERIFIED / UNVERIFIED / LEAK)"
     }
   },
   "tests": {
     "local": {
-      "total": 171,
-      "passed": 171,
+      "total": 173,
+      "passed": 173,
       "failed": 0,
-      "branch": "feat/co-p3-free-002",
+      "branch": "fix/co-p3-free-002-worker-isolation",
       "network_trap": true
     },
     "github_ci": {

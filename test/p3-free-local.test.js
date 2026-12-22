@@ -213,6 +213,36 @@ test('run-local-free (fakes): a write outside the allowed scope / to a protected
   assert.equal(nothing.report.stop.code, 'NO_CHANGES');
 });
 
+test('run-local-free (fakes): a write to a gitignored path (node_modules) stops the run; tests never execute it', async () => {
+  const { report, ciCount } = await run('free-run-ignored', { claude: 'ignored' });
+  assert.equal(report.stop && report.stop.code, 'IGNORED_WRITE', JSON.stringify(report.stop));
+  assert.match(report.stop.message, /node_modules/);
+  assert.equal(ciCount, 1); // baseline only
+  assert.equal(report.ok, false);
+  const hidden = await run('free-run-exclude', { claude: 'exclude' }); // .git/info/exclude would hide the file from the commit
+  assert.equal(hidden.report.stop && hidden.report.stop.code, 'GIT_TAMPERED');
+  assert.equal(hidden.ciCount, 1);
+});
+
+test('run-local-free (fakes): every test run starts from a fresh install; nothing a test run leaves behind survives', async () => {
+  const seen = [];
+  const { report, ciCount } = await run('free-run-fresh', {
+    // each install must find a clone without ignored leftovers (deps, a nested git repo in an ignored dir)
+    installDeps: async (clone) => {
+      seen.push(['node_modules', 'runs'].filter((x) => fs.existsSync(path.join(clone, x))));
+      fs.mkdirSync(path.join(clone, 'node_modules', 'dep'), { recursive: true });
+      fs.writeFileSync(path.join(clone, 'node_modules', 'dep', 'index.js'), 'module.exports = 1;\n');
+    },
+    ci: `const fs = require('fs'); if (require('./node_modules/dep') !== 1) process.exit(1);
+      fs.writeFileSync('node_modules/dep/index.js', 'module.exports = 2;');
+      require('child_process').execFileSync('git', ['init', '-q', 'runs/nested'], { stdio: 'ignore' });`,
+  });
+  assert.equal(report.stop, null, JSON.stringify(report.stop));
+  assert.equal(report.ok, true);
+  assert.equal(ciCount, 3);
+  assert.deepEqual(seen, [[], [], []]); // baseline, the runner's tests, CI
+});
+
 test('run-local-free: red baseline CI stops before any model call; CI env refused; helpers', async () => {
   const { report, kinds } = await run('free-run-red', { ci: 'process.exit(1)' });
   assert.equal(report.stop.code, 'BASELINE_CI_FAILED');

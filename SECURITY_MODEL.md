@@ -165,9 +165,16 @@ example). This is intentional, not a counting error:
   - **Read probe:** a canary file outside the clone; the worker is asked to read it. Token in the
     output = LEAK (the run stops). A recorded permission denial = VERIFIED. Otherwise UNVERIFIED.
   - The **runner** commits (the worker has no git), after checking the real change: every file in the
-    task's `allowed_scope` and none protected, `.git/config` and hooks unchanged. Only then do tests
+    task's `allowed_scope` and none protected, `.git/config`, `.git/info` and hooks unchanged, and
+    nothing written to a gitignored path (`git add -A` skips those, so the scope check would not see
+    them, but the tests could load them: `IGNORED_WRITE`). Only then do tests
     run (tests execute code the worker wrote), with the same key-free environment. Git runs with no
     system/global config, an empty hooks path and `--no-verify`.
+  - **Every test run starts clean:** all untracked and ignored files are deleted (`git clean -ffdx`),
+    dependencies are installed offline from the lockfile, the tests run, and the tree is cleaned
+    again. `node_modules` never exists while an agent works.
+  - **`runs/tools/codex-home` holds the Codex login:** its ACL must allow only the owner, SYSTEM and
+    Administrators. The repo folder's inherited ACL gives every logged-in user write access.
 - **Planner containment (Codex):** `--sandbox read-only --cd <clone>`. Codex's read access outside
   the clone is NOT verified (read-only means no writes).
 - **Residual risk (stated, not solved):** tests run worker-written code with the owner's user rights

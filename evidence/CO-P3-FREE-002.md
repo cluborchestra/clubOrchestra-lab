@@ -215,5 +215,25 @@ worker-skipun og hætta með kóða 9 ef lykill berst þeim:
 - Engin innskráning, ekkert módelkall, `claude`/`codex` aðeins með `--help`/`--version`.
 - Ekkert á `co/`, ekkert í `main`, orchestrator ekki snertur.
 
+## 7) Öryggislagfæring 2026-12-22 (staðbundin grein `fix/co-p3-free-002-worker-isolation`)
+**Gat:** `git add -A` sleppir skrám sem git hunsar, og `node_modules/` lifði af hreinsun milli tilrauna.
+Worker gat því skrifað í `node_modules/openai/index.js` án þess að það sæist í commit-inu, og prófin
+keyrðu kóðann með réttindum Ása. Sannreynt með fölsuðum worker: kóðinn keyrði tvisvar og skýrslan
+sagði `ok: true`. Óstaðfest er hvort alvöru Claude CLI hefði hafnað skriftinni.
+
+**Lagfæring** (`harness/run-local-free.js`):
+- skrif í hunsaða slóð stöðva keyrsluna (`IGNORED_WRITE`) áður en próf keyra;
+- hver prófakeyrsla byrjar á hreinu tré og nýrri uppsetningu úr lockfile, og hreinsar á eftir sér;
+- `.git/info` og `.git/config.worktree` eru nú líka vöktuð (`GIT_TAMPERED`).
+
+**Staðfesting:** sama árás stöðvast nú og kóðinn keyrir ekki. Tvö ný próf féllu fyrir lagfæringu og
+standast eftir hana. `npm test` → **173/173**. Ekkert módelkall.
+
+**Aðgangur:** `runs/tools/codex-home` leyfir nú aðeins Ása, SYSTEM og Administrators (áður gátu allir
+innskráðir notendur skrifað þar). Þetta er stilling á vélinni, ekki í git.
+
+**Opið:** `npm ci --offline` féll 2026-12-22 (`ENOTCACHED`): `openai@7.28.0` er ekki lengur í
+npm-skyndiminninu. Það þarf að sækja áður en próf 1 er ræst.
+
 ## Push
 - `feat/co-p3-free-002`.
