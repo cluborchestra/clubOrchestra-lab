@@ -235,5 +235,18 @@ innskráðir notendur skrifað þar). Þetta er stilling á vélinni, ekki í gi
 **Opið:** `npm ci --offline` féll 2026-12-22 (`ENOTCACHED`): `openai@7.28.0` er ekki lengur í
 npm-skyndiminninu. Það þarf að sækja áður en próf 1 er ræst.
 
+## 8) Samþykki bundið við innihald verksins 2026-12-22 (sama staðbundna grein)
+**Gat:** auðkenni samþykkis var `<task_id>.<action>` og planner var spurður aftur eftir samþykki. Eigandi
+gat því samþykkt eitt verk en annað farið í gang, og issue-ið sýndi ekki markmið verksins.
+
+**Lagfæring** (`src/controlPlane.js`, `src/handoff.js`, `src/ownerIssues.js`):
+- auðkennið endar á hash af innihaldinu og fullt sha256 er í samþykkisskránni;
+- samþykkta verkið sjálft fer í gang, planner er ekki spurður aftur;
+- breytt verk í endurtilraun þarf nýtt samþykki;
+- issue-ið sýnir allt innihaldið óklippt; of stórt verk fer í BLOCKED.
+
+**Staðfesting:** fimm ný próf (`test/p3-approval-binding.test.js`) féllu á eldri kóða og standast nú.
+`npm test` → **178/178**. Ekkert módelkall. Ekki prófað á GitHub.
+
 ## Push
 - `feat/co-p3-free-002`.

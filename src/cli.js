@@ -22,7 +22,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { ControlPlane } = require('./controlPlane');
+const { ControlPlane, approvalIdFor } = require('./controlPlane');
 const { SimPlanner, DEFAULT_PLAN } = require('./sim/planner');
 const { SimWorker } = require('./sim/worker');
 const { OutboxWorker } = require('./outboxWorker');
@@ -90,7 +90,7 @@ async function main(argv) {
       await cp.start();
       const r = await cp.run();
       console.log(JSON.stringify({ stopped: r.stopped, ...summary(cp) }, null, 2));
-      console.log(`\nApprove with:  node src/cli.js approve ${dir} CO-SIM-003.deploy --by <name>`);
+      console.log(`\nApprove with:  node src/cli.js approve ${dir} ${approvalIdFor(cp.state().current_task)} --by <name>`);
       console.log(`Then resume:   node src/cli.js run ${dir} --plan approval`);
       return 0;
     }

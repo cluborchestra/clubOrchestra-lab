@@ -26,7 +26,7 @@ raunverulegir agentar eru til, engir lyklar, og eytt hefur verið 0 USD.
 | PRE3 (verndaðar slóðir, `/approve`, fest CLI) | ACCEPTED (2026-10-06) |
 | PRE3b (vörnin ver sjálfa sig: `src/**`, `test/support/**`, `.gitattributes`, `.gitmodules`) | ACCEPTED (2026-10-06) |
 | CO-P3-FREE-001 (frí leið: Claude Max + ChatGPT/Codex) | ACCEPTED (PM 2026-10-07) |
-| CO-P3-FREE-002 (staðbundinn runner + keyrsluskrifta) | Í QA: 18 ný próf (fölsuð CLI); 173/173 græn. Ekkert módelkall. Próf 1 bíður þess að Ási ræsi það |
+| CO-P3-FREE-002 (staðbundinn runner + keyrsluskrifta) | Í QA: 18 ný próf (fölsuð CLI); 173/173 græn (178/178 með samþykkisbindingu á sömu grein). Ekkert módelkall. Próf 1 bíður þess að Ási ræsi það |
 
 Tvítekningarprófið er VERIFIED í dry-run; live-útgáfan er frestuð (B5).
 
@@ -65,5 +65,5 @@ B5: live tvítekningarpróf bíður heilbrigðra GitHub runners.
   orchestrator-inn er armaður.
 - Einangrað frá netoryggi@ og p9@. Commits nota noreply-netfang.
 - Vafi → til Ása (fail-closed).
-- Worker breytir aldrei verndaðri slóð án OWNER; `src/**` og varnirnar sjálfar eru verndaðar. `/approve` gildir aðeins frá eiganda á bot-issue.
+- Worker breytir aldrei verndaðri slóð án OWNER; `src/**` og varnirnar sjálfar eru verndaðar. `/approve` gildir aðeins frá eiganda á bot-issue, og aðeins fyrir nákvæmlega það innihald sem issue-ið sýnir.
 - Hlekkir til PM: permalink með commit-SHA, aldrei greinarheiti.

@@ -346,7 +346,7 @@ test('approval: the decision text never reaches the planner', async () => {
   await cp.start();
   await cp.run(); // -> WAITING_APPROVAL, issue requested
   const outbox = new OwnerIssueOutbox(dir);
-  outbox.markOpened('CO-SIM-007.deploy', ISSUE_URL);
+  outbox.markOpened(outbox.list()[0].approval_id, ISSUE_URL);
   const r = evaluateOwnerComment({
     action: 'created',
     issue: { number: 42, html_url: ISSUE_URL, user: { login: 'github-actions[bot]', type: 'Bot' }, body: outbox.list()[0].body },

@@ -4,11 +4,11 @@ const { Store } = require('./store');
 const { POLICY, taskBranch } = require('./policy');
 const { isLegalTransition, IllegalTransitionError } = require('./states');
 const { validateEvent, verifyEvidence, isPlainObject } = require('./events');
-const { HANDOFF_REQUIRED } = require('./handoff');
+const { HANDOFF_REQUIRED, handoffDigest } = require('./handoff');
 const { assertPlannerAdapter, assertWorkerAdapter } = require('./agents/adapter');
 const { AgentHaltError } = require('./agents/errors');
 const { decide } = require('./escalation');
-const { OwnerIssueOutbox } = require('./ownerIssues');
+const { OwnerIssueOutbox, renderHandoff, MAX_HANDOFF_CHARS } = require('./ownerIssues');
 const { protectedChanges, loadProtection } = require('./protectedPaths');
 const ID_RE = /^[A-Za-z0-9._-]{1,100}$/;
 const NEEDS_HUMAN = 'NEEDS_HUMAN';
@@ -17,8 +17,10 @@ function clone(v) {
   return JSON.parse(JSON.stringify(v));
 }
 
+// One approval id per exact content: a re-worded or widened handoff gets a new id, a new request and a
+// new issue. The full digest is checked too (_handoffApproval).
 function approvalIdFor(handoff) {
-  return `${handoff.task_id}.${handoff.action}`;
+  return `${handoff.task_id}.${handoff.action}.${handoffDigest(handoff).slice(0, 12)}`;
 }
 
 // The control plane. Each step(): read state -> decide -> optimistic commit -> audit -> side effects.
@@ -237,13 +239,19 @@ class ControlPlane {
     if (decision.class === 'OWNER') {
       const id = approvalIdFor(handoff);
       const approval = this.store.readApproval(id);
-      const answer = this._approvalDecision(approval, handoff);
+      const answer = this._handoffApproval(approval, handoff);
       if (answer === 'denied') {
         s.next_safe_action = `${NEEDS_HUMAN}: approval ${id} denied`;
         tx('BLOCKED', { task_id: handoff.task_id, reason: `approval ${id} denied` });
         return;
       }
       if (answer !== 'approved') {
+        // The owner must be able to read everything they approve: never ask with cut content.
+        if (renderHandoff(handoff).length > MAX_HANDOFF_CHARS) {
+          s.next_safe_action = `${NEEDS_HUMAN}: handoff is too large to show the owner in full`;
+          tx('BLOCKED', { task_id: handoff.task_id, reason: 'handoff too large for an owner decision (fail closed)' });
+          return;
+        }
         Object.assign(s, { current_task_id: handoff.task_id, current_task: handoff, current_owner: 'human', next_safe_action: `await owner decision ${id} (${decision.category})` });
         tx('WAITING_APPROVAL', { task_id: handoff.task_id, reason: `OWNER/${decision.category} (${decision.decided_by}): approval ${id} required` });
         if (!approval) {
@@ -253,6 +261,7 @@ class ControlPlane {
             reason: decision.reason || `Policy requires approval for action '${handoff.action}'`,
             requested_at: this.now(), requested_by: 'planner',
             status: 'pending', approved_by: null, approved_at: null,
+            handoff_sha256: handoffDigest(handoff), handoff: clone(handoff),
           };
           ctx.afterCommit.push(() => {
             this.store.writeApproval(record);
@@ -298,6 +307,12 @@ class ControlPlane {
     return 'pending';
   }
 
+  // An approval of a handoff counts only for that exact content.
+  _handoffApproval(a, handoff) {
+    if (!isPlainObject(a) || a.handoff_sha256 !== handoffDigest(handoff)) return 'pending';
+    return this._approvalDecision(a, handoff);
+  }
+
   _dispatch(s, tx, ctx, note, handoff) {
     Object.assign(s, {
       current_task_id: handoff.task_id, current_task: handoff, current_owner: 'worker',
@@ -327,11 +342,18 @@ class ControlPlane {
     if (s.held) return this._stepHeldResult(s, tx, ctx, note);
     const handoff = s.current_task;
     const id = approvalIdFor(handoff);
-    const decision = this._approvalDecision(this.store.readApproval(id), handoff);
+    const decision = this._handoffApproval(this.store.readApproval(id), handoff);
     if (decision === 'approved') {
       const a = this.store.readApproval(id);
-      Object.assign(s, { current_task_id: null, current_task: null, current_owner: 'planner', next_safe_action: null });
+      // Dispatch the approved handoff itself. Asking the planner again could return different content.
+      const problem = this._checkHandoff(handoff, s);
+      if (problem) {
+        s.next_safe_action = `${NEEDS_HUMAN}: ${problem}`;
+        tx('BLOCKED', { task_id: handoff.task_id, reason: `approved handoff rejected: ${problem}` });
+        return;
+      }
       tx('RUNNING', { task_id: handoff.task_id, reason: `approval ${id} granted by ${a.approved_by}` });
+      this._dispatch(s, tx, ctx, note, handoff);
     } else if (decision === 'denied') {
       s.next_safe_action = `${NEEDS_HUMAN}: approval ${id} denied`;
       tx('BLOCKED', { task_id: handoff.task_id, reason: `approval ${id} denied` });

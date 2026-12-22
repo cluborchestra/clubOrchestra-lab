@@ -2,6 +2,7 @@
 
 // The handoff schema (spec §4.6), shared by the control plane and every agent adapter.
 // to-worker: what a planner emits. from-worker: what a worker returns. Unchanged since P1.
+const crypto = require('node:crypto');
 const { isPlainObject, SHA_RE } = require('./events');
 
 const HANDOFF_REQUIRED = Object.freeze([
@@ -23,6 +24,17 @@ function pick(obj, keys) {
   return out;
 }
 
+// sha256 over the whole handoff with sorted keys. An owner approval is bound to this value, so it covers
+// exactly the content the owner saw (scope, objective, starting_sha, ...) and nothing else.
+function handoffDigest(handoff) {
+  const canonical = (v) => {
+    if (Array.isArray(v)) return v.map(canonical);
+    if (isPlainObject(v)) return Object.keys(v).sort().map((k) => [k, canonical(v[k])]);
+    return v;
+  };
+  return crypto.createHash('sha256').update(JSON.stringify(canonical(JSON.parse(JSON.stringify(handoff))))).digest('hex');
+}
+
 function validateWorkerResult(r) {
   const errors = [];
   if (!isPlainObject(r)) return ['result is not an object'];
@@ -38,4 +50,4 @@ function validateWorkerResult(r) {
   return errors;
 }
 
-module.exports = { HANDOFF_REQUIRED, WORKER_RESULT_FIELDS, OUTCOMES, pick, validateWorkerResult };
+module.exports = { HANDOFF_REQUIRED, WORKER_RESULT_FIELDS, OUTCOMES, pick, handoffDigest, validateWorkerResult };

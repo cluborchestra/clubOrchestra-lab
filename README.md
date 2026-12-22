@@ -77,8 +77,11 @@ node src/cli.js demo-approval
 ```
 
 ```bash
-node src/cli.js approve runs/demo-approval CO-SIM-003.deploy --by <your-name>
+node src/cli.js approve runs/demo-approval <approval_id> --by <your-name>
 ```
+
+`demo-approval` prints the exact command. The approval id ends with a digest of the task content, so
+an approval covers only that content.
 
 ```bash
 node src/cli.js run runs/demo-approval --plan approval

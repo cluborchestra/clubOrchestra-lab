@@ -18,7 +18,7 @@
 const { isPlainObject } = require('./events');
 
 const BOT_LOGINS = Object.freeze(['github-actions[bot]']);
-const MARKER_RE = /<!-- clubOrchestra:approval_id=([A-Za-z0-9._-]{1,120}) -->/g;
+const MARKER_RE = /<!-- clubOrchestra:approval_id=([A-Za-z0-9._-]{1,160}) -->/g;
 const COMMAND_RE = /^\/(approve|deny)(?:[ \t]+(\S[^\n]*))?$/;
 
 function parseCommand(body) {

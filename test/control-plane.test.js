@@ -7,6 +7,7 @@ const path = require('node:path');
 const { setup, transitions } = require('./helpers');
 const { IllegalTransitionError, isLegalTransition } = require('../src/states');
 const { REQUIRED_FIELDS } = require('../src/events');
+const { approvalIdFor } = require('../src/controlPlane');
 
 // ---- 9. happy path ------------------------------------------------------------------------------
 test('happy path: 2-step loop reaches COMPLETE with no human "continue"', async () => {
@@ -216,7 +217,7 @@ test('approval gate: stops at WAITING_APPROVAL until approved, then resumes to C
   assert.equal(r.stopped, 'awaiting_approval');
   assert.deepEqual(worker.calls, ['CO-SIM-001']); // deploy NOT dispatched
 
-  const req = cp.store.readApproval('CO-SIM-003.deploy');
+  const req = cp.store.readApproval(approvalIdFor(cp.state().current_task));
   assert.equal(req.status, 'pending');
   assert.equal(req.requested_by, 'planner');
   assert.equal(req.action, 'deploy');
@@ -236,7 +237,7 @@ test('approval gate: denied -> BLOCKED; malformed "approved" (no approver) does 
   const { cp, worker } = setup('approval-deny', { plan: APPROVAL_PLAN });
   await cp.start();
   await cp.run();
-  const req = cp.store.readApproval('CO-SIM-003.deploy');
+  const req = cp.store.readApproval(approvalIdFor(cp.state().current_task));
 
   cp.store.writeApproval({ ...req, status: 'approved', approved_by: null });
   assert.equal((await cp.run()).state.status, 'WAITING_APPROVAL');

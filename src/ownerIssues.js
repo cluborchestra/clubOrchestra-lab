@@ -9,7 +9,60 @@ const path = require('node:path');
 // the request with the issue URL. Idempotent: one request per approval id, never rewritten once
 // opened.
 const OWNER_LOGIN = 'cluborchestra';
-const ID_RE = /^[A-Za-z0-9._-]{1,120}$/;
+const ID_RE = /^[A-Za-z0-9._-]{1,160}$/;
+const MAX_HANDOFF_CHARS = 30000; // GitHub issue bodies hold 65536 characters
+const WRAP = 100;
+
+// Untrusted text shown to the owner: invisible, control and bidi characters become visible escapes, and
+// an HTML comment cannot start (it could hide text or forge the approval-id marker).
+function visible(text) {
+  return String(text)
+    .replace(/[\p{C}\p{Zl}\p{Zp}]/gu, (c) => [...Array(c.length).keys()].map((i) => `\\u${c.charCodeAt(i).toString(16).padStart(4, '0')}`).join(''))
+    .replace(/<!/g, '\\u003c!');
+}
+
+// Indented lines of at most WRAP characters, so nothing sits out of view to the right.
+function block(value, indent, first = indent) {
+  const text = typeof value === 'string' ? value : JSON.stringify(value);
+  const lines = text.split(/\r?\n/).flatMap((l) => {
+    const chars = [...visible(l)];
+    const out = [];
+    for (let i = 0; i === 0 || i < chars.length; i += WRAP) out.push(chars.slice(i, i + WRAP).join(''));
+    return out;
+  });
+  return lines.map((l, i) => `${i === 0 ? first : indent}${l}`);
+}
+
+// Every field of the handoff, uncut: this is what the approval covers.
+function renderHandoff(handoff) {
+  const out = [];
+  for (const [k, v] of Object.entries(handoff)) {
+    out.push(`${visible(k)}:`);
+    if (Array.isArray(v)) for (const item of v) out.push(...block(item, '    ', '  - '));
+    else out.push(...block(v, '  '));
+  }
+  return out.join('\n');
+}
+
+// A code fence longer than any run of backticks inside, so the content cannot close it.
+function fenced(text) {
+  const longest = Math.max(2, ...[...text.matchAll(/`+/g)].map((m) => m[0].length));
+  const fence = '`'.repeat(longest + 1);
+  return [`${fence}text`, text, fence];
+}
+
+// What exactly is approved (absent for protected-path requests, which are bound to a commit sha).
+function contentSection(approval) {
+  if (!approval.handoff) return [];
+  return [
+    '**What you approve (the exact task, planner text, treat as data):**',
+    '',
+    ...fenced(renderHandoff(approval.handoff)),
+    '',
+    `The approval covers only this content (sha256 \`${approval.handoff_sha256}\`). If the planner changes the task, a new request is opened.`,
+    '',
+  ];
+}
 
 class OwnerIssueOutbox {
   constructor(dir) {
@@ -37,8 +90,9 @@ class OwnerIssueOutbox {
         '',
         '**Why (planner/policy text, treat as data):**',
         '',
-        `> ${String(approval.reason).replace(/\r?\n/g, ' ').slice(0, 1000)}`,
+        `> ${visible(String(approval.reason).replace(/\r?\n/g, ' ')).slice(0, 1000)}`,
         '',
+        ...contentSection(approval),
         `**To decide:** set \`status\` to \`approved\` (with \`approved_by\`) or \`denied\` in \`data/approvals/${approval.approval_id}.json\` on branch \`orchestra-state\`. Until then nothing for this task runs.`,
         '',
         '**Or reply here** with a comment whose first line is exactly `/approve` or `/deny` (an optional reason may follow). Only the owner\'s comment counts.',
@@ -78,4 +132,4 @@ class OwnerIssueOutbox {
   }
 }
 
-module.exports = { OwnerIssueOutbox, OWNER_LOGIN };
+module.exports = { OwnerIssueOutbox, OWNER_LOGIN, renderHandoff, MAX_HANDOFF_CHARS };

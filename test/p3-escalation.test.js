@@ -8,7 +8,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { tmpDir, transitions } = require('./helpers');
-const { ControlPlane } = require('../src/controlPlane');
+const { ControlPlane, approvalIdFor } = require('../src/controlPlane');
 const { SimPlanner } = require('../src/sim/planner');
 const { SimWorker } = require('../src/sim/worker');
 const { decide, plannerDecision, OWNER_CATEGORIES } = require('../src/escalation');
@@ -52,27 +52,29 @@ for (const category of ['cost', 'scope', 'access', 'irreversible', 'security']) 
     await s.cp.start();
     let r = await s.cp.run();
     assert.equal(r.state.status, 'WAITING_APPROVAL');
-    assert.match(r.state.next_safe_action, new RegExp(`await owner decision CO-E-001\\.implement \\(${category}\\)`));
+    const id = approvalIdFor(r.state.current_task); // <task>.<action>.<first 12 of the content digest>
+    assert.match(id, /^CO-E-001\.implement\.[0-9a-f]{12}$/);
+    assert.equal(r.state.next_safe_action, `await owner decision ${id} (${category})`);
     assert.deepEqual(s.worker.calls, []); // nothing runs before the owner answers
 
-    const a = s.cp.store.readApproval('CO-E-001.implement');
+    const a = s.cp.store.readApproval(id);
     assert.equal(a.status, 'pending');
     assert.equal(a.category, category);
     assert.equal(a.decided_by, 'planner');
     const [issue] = s.issues.list();
     assert.equal(issue.assignee, 'cluborchestra');
-    assert.equal(issue.approval_id, 'CO-E-001.implement');
-    assert.equal(issue.title, `[clubOrchestra] Owner decision needed: CO-E-001.implement (${category})`);
+    assert.equal(issue.approval_id, id);
+    assert.equal(issue.title, `[clubOrchestra] Owner decision needed: ${id} (${category})`);
     assert.match(issue.body, new RegExp(`> needs the owner: ${category}`));
     assert.equal(issue.issue_url, null);
 
     // Still waiting on further runs; exactly one issue request (idempotent).
-    const before = fs.readFileSync(path.join(s.dir, 'owner-issues', 'CO-E-001.implement.json'), 'utf8');
+    const before = fs.readFileSync(path.join(s.dir, 'owner-issues', `${id}.json`), 'utf8');
     for (let i = 0; i < 3; i++) assert.equal((await s.cp.run()).state.status, 'WAITING_APPROVAL');
     assert.equal(s.issues.list().length, 1);
-    assert.equal(fs.readFileSync(path.join(s.dir, 'owner-issues', 'CO-E-001.implement.json'), 'utf8'), before);
+    assert.equal(fs.readFileSync(path.join(s.dir, 'owner-issues', `${id}.json`), 'utf8'), before);
 
-    approve(s.cp, 'CO-E-001.implement');
+    approve(s.cp, id);
     r = await s.cp.run();
     assert.equal(r.state.status, 'COMPLETE');
     assert.deepEqual(s.worker.calls, ['CO-E-001']);
@@ -83,7 +85,7 @@ test('OWNER denied -> BLOCKED, nothing runs', async () => {
   const s = setup('esc-deny', [{ ...ROUTINE, owner: { category: 'scope', reason: 'new feature' } }]);
   await s.cp.start();
   await s.cp.run();
-  const a = s.cp.store.readApproval('CO-E-001.implement');
+  const a = s.cp.store.readApproval(approvalIdFor(s.cp.state().current_task));
   s.cp.store.writeApproval({ ...a, status: 'denied', approved_by: 'Asmundur' });
   assert.equal((await s.cp.run()).state.status, 'BLOCKED');
   assert.deepEqual(s.worker.calls, []);
@@ -171,16 +173,17 @@ test('cli owner-issues / owner-issue-opened: what the orchestrator workflow runs
   const s = setup('esc-cli', [{ ...ROUTINE, owner: { category: 'access', reason: 'needs a DNS change only the owner can make' } }]);
   await s.cp.start();
   await s.cp.run();
+  const id = approvalIdFor(s.cp.state().current_task);
   const out = path.join(s.dir, 'issue-files');
   const lines = [];
   const log = console.log;
   console.log = (x) => lines.push(String(x));
   try {
     await main(['owner-issues', s.dir, out]);
-    assert.deepEqual(lines, ['CO-E-001.implement']);
-    assert.equal(fs.readFileSync(path.join(out, 'CO-E-001.implement.title'), 'utf8'), '[clubOrchestra] Owner decision needed: CO-E-001.implement (access)');
-    assert.match(fs.readFileSync(path.join(out, 'CO-E-001.implement.md'), 'utf8'), /DNS change only the owner can make/);
-    await main(['owner-issue-opened', s.dir, 'CO-E-001.implement', 'https://github.com/cluborchestra/clubOrchestra-lab/issues/12']);
+    assert.deepEqual(lines, [id]);
+    assert.equal(fs.readFileSync(path.join(out, `${id}.title`), 'utf8'), `[clubOrchestra] Owner decision needed: ${id} (access)`);
+    assert.match(fs.readFileSync(path.join(out, `${id}.md`), 'utf8'), /DNS change only the owner can make/);
+    await main(['owner-issue-opened', s.dir, id, 'https://github.com/cluborchestra/clubOrchestra-lab/issues/12']);
     lines.length = 0;
     await main(['owner-issues', s.dir, out]);
     assert.deepEqual(lines, []); // already opened

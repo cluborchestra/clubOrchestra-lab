@@ -227,6 +227,16 @@ example). This is intentional, not a counting error:
   - same concurrency group as the orchestrator;
   - it runs only from `main`, so it takes effect after merge.
 
+  **An approval covers one exact task** (`src/handoff.js` `handoffDigest`, tested in
+  `test/p3-approval-binding.test.js`):
+  - the approval id ends with a digest of the whole handoff, and the record holds the full sha256; an
+    approval with a missing or different digest does not count;
+  - after approval the control plane dispatches the approved handoff itself; the planner is not asked
+    again. A retry with other content needs a new approval;
+  - the issue shows every field of the handoff uncut. Invisible and bidi characters are shown as
+    escapes, long lines are wrapped, and planner text cannot close the block or forge the marker. A
+    handoff too large to show in full is BLOCKED.
+
   The decision text is stored as data (`decision_reason`) and never reaches the planner or worker
   (tested).
 - **Pinned Claude Code CLI:** `worker.yml` installs `@anthropic-ai/claude-code@2.1.286` (equal to

@@ -119,6 +119,8 @@ athugasemdar á að vera `/approve` eða `/deny`.
 - **Gild skipun:** approval-skrá á `orchestra-state` er uppfærð (höfundur, comment-URL og tími), bot
   svarar og lokar issue-inu.
 - **Allt annað:** hunsað og skráð í audit.
+- **Bundið við innihald:** samþykki gildir aðeins fyrir nákvæmlega það handoff sem issue-ið sýnir
+  (sha256). Breytist verkið þarf nýtt samþykki.
 - **Varaleið:** approval-skráin sjálf.
 
 **Worker-CLI** (`.github/workflows/worker.yml`, beinagrind; óvirk þar til `WORKER_ENABLED`):
