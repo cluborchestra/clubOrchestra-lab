@@ -7,7 +7,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { tmpDir, transitions } = require('./helpers');
 const { GitDiff } = require('../src/gitDiff');
-const { FLOOR, normalize, isProtected, protectedChanges, loadProtection, validateProtection } = require('../src/protectedPaths');
+const { FLOOR, normalize, isProtected, outOfScope, protectedChanges, loadProtection, validateProtection } = require('../src/protectedPaths');
 const { evaluateOwnerComment, parseCommand } = require('../src/ownerCommands');
 const { OwnerIssueOutbox } = require('../src/ownerIssues');
 const { Store } = require('../src/store');
@@ -106,7 +106,11 @@ test('protected: upper/lower case and odd path forms are matched (fail closed)',
   for (const p of ['src/../config/x.json', 'docs/./../.github/a.yml', 'config\\x.json', './package.json', '../outside', '/etc/passwd', 'C:/x', '']) {
     assert.equal(isProtected(p), true, p);
   }
-  for (const p of ['work/CO-SIM-001.txt', 'docs/notes.md', 'githubx/a', 'configs/a', 'srcx/a.js', 'harness/localLoop.js', 'test/p3-pre3.test.js']) assert.equal(isProtected(p), false, p);
+  for (const p of ['work/CO-SIM-001.txt', 'docs/notes.md', 'githubx/a', 'configs/a', 'srcx/a.js', 'work/slug.test.js', 'evidence/x.md', 'work/npmrc']) assert.equal(isProtected(p), false, p);
+  // The code that judges the worker, what npm runs, and files agents load as instructions (at any depth).
+  for (const p of ['test/p3-pre3.test.js', 'test/helpers.js', 'harness/localLoop.js', '.npmrc', 'work/.npmrc', 'npm-shrinkwrap.json', '.gitignore', 'work/.gitignore',
+    'work/.gitattributes', 'CLAUDE.md', 'work/claude.md', 'AGENTS.md', 'work/a/AGENTS.md', '.claude/settings.json', 'work/.claude/settings.json', '.mcp.json',
+    '.codex/config.toml', 'work/node_modules/openai/index.js', 'SECURITY_MODEL.md']) assert.equal(isProtected(p), true, p);
   // PRE3b: the guard protects itself (all of src/, test support, git attribute/submodule files).
   for (const p of ['src/controlPlane.js', 'src/protectedPaths.js', 'src/gitDiff.js', 'src/ownerCommands.js', 'src/states.js', 'src/escalation.js.bak', 'SRC/x.js',
     'test/support/no-network.js', 'test/support/new-helper.js', '.gitattributes', '.gitmodules', '.GITATTRIBUTES']) assert.equal(isProtected(p), true, p);
@@ -120,9 +124,9 @@ test('protected: the floor is hard-coded; config can only add paths and approver
   assert.ok(isProtected('config/protection.json')); // the list cannot be edited by a worker
   const dir = tmpDir('pp-cfg');
   const file = path.join(dir, 'protection.json');
-  fs.writeFileSync(file, JSON.stringify({ schema_version: 1, extra_protected_paths: ['harness/**'], approvers: ['cluborchestra'], remove: ['.github/**'] }));
+  fs.writeFileSync(file, JSON.stringify({ schema_version: 1, extra_protected_paths: ['tools/**'], approvers: ['cluborchestra'], remove: ['.github/**'] }));
   const extended = loadProtection(file);
-  assert.ok(extended.patterns.includes('harness/**') && extended.patterns.includes('.github/**')); // "remove" has no effect
+  assert.ok(extended.patterns.includes('tools/**') && extended.patterns.includes('.github/**')); // "remove" has no effect
   assert.match(validateProtection({ schema_version: 1, extra_protected_paths: ['../x'], approvers: ['a'] }).join(), /extra_protected_paths/);
   assert.match(validateProtection({ schema_version: 1, extra_protected_paths: [], approvers: [] }).join(), /approvers/);
   assert.match(WORKER_SYSTEM, /Do not modify protected paths; request OWNER instead\./);
@@ -168,6 +172,52 @@ test('protected end to end: a task that touched protected paths needs the owner 
   assert.equal((await pump(loop)).state.status, 'WAITING_APPROVAL');
   assert.deepEqual(loop.worker.calls, ['CO-SIM-001']);
   assert.deepEqual(loop.cp.state().owner_tasks, [{ task_id: 'CO-SIM-001', category: 'security' }]);
+});
+
+test('scope end to end: a file outside allowed_scope fails the attempt, goes back to the planner and trips the breaker', async () => {
+  const loop = createLocalLoop({ root: tmpDir('scope-e2e'), sneakyPath: { 'CO-SIM-001': 'README.md' } });
+  await loop.cp.start();
+  const r = await pump(loop);
+  assert.equal(r.state.status, 'BLOCKED');
+  assert.equal(r.state.failure_count, 3);
+  assert.deepEqual(r.state.completed_tasks, []);
+  assert.deepEqual(loop.planner.reviews, []); // CI was green, but nothing reached review
+  assert.match(r.state.last_failure.errors.join(), /outside allowed_scope: "README\.md"/);
+});
+
+test('scope: exact paths and dir/** only; renames count on both sides; a broken scope allows nothing', () => {
+  const f = (path_, old_path) => ({ status: 'M', path: path_, ...(old_path ? { old_path } : {}) });
+  const out = (changes, scope) => outOfScope(changes, scope).map((c) => c.path);
+  assert.deepEqual(out([f('work/a.md'), f('work/x/y.js'), f('workx/a.md'), f('README.md')], ['work/**']), ['workx/a.md', 'README.md']);
+  assert.deepEqual(out([f('work/a.md'), f('work/b.md')], ['work/a.md']), ['work/b.md']);
+  assert.deepEqual(out([f('work/a.md', 'docs/a.md')], ['work/**']), ['work/a.md']);
+  for (const scope of [undefined, null, 'work/**', [], ['/**'], ['**'], [''], [null], ['work/'], ['work/*']]) assert.deepEqual(out([f('work/a.md')], scope), ['work/a.md'], JSON.stringify(scope));
+});
+
+test('protected end to end: the issue lists every file uncut, also out-of-scope ones; too many to show -> BLOCKED', async () => {
+  const changes = (n) => [...Array.from({ length: n }, (_, i) => ({ status: 'M', path: `config/${String(i).padStart(4, '0')}-${'a'.repeat(90)}.json` })),
+    { status: 'M', path: 'README.md' }, { status: 'A', path: 'src/new\nline.js' }, { status: 'R', old_path: 'src/protectedPaths.js', path: 'work/x.js' }];
+  const run = async (name, n) => {
+    const loop = createLocalLoop({ root: tmpDir(name) });
+    loop.cp.diffs = { changes: () => changes(n) };
+    await loop.cp.start();
+    return { loop, r: await pump(loop), issues: new OwnerIssueOutbox(loop.controlDir).list() };
+  };
+  const { loop, r, issues: [issue] } = await run('pp-list', 30);
+  assert.equal(r.state.status, 'WAITING_APPROVAL');
+  assert.match(issue.body, /src\/protectedPaths\.js/);
+  assert.match(issue.body, /README\.md \(outside allowed_scope\)/);
+  assert.match(issue.body, /src\/new\\u000aline\.js/);
+  const flat = issue.body.replace(/\n {4}/g, '');
+  for (const c of changes(30).slice(0, 30)) assert.ok(flat.includes(c.path), c.path);
+  // the approval is for that exact commit
+  const a = loop.cp.store.readApproval(r.state.held.approval_id);
+  loop.cp.store.writeApproval({ ...a, status: 'approved', approved_by: 'cluborchestra', sha: 'f'.repeat(40) });
+  assert.equal((await loop.cp.run()).stopped, 'awaiting_approval');
+  const many = await run('pp-list-many', 400);
+  assert.equal(many.r.state.status, 'BLOCKED');
+  assert.match(many.r.state.next_safe_action, /too many/);
+  assert.deepEqual(many.issues, []);
 });
 
 test('protected end to end: denied -> BLOCKED; diff unavailable -> BLOCKED (fail closed); the planner cannot soften it', async () => {
@@ -393,13 +443,16 @@ test('workflows: approval.yml is locked down (trigger, permissions, no secrets, 
   assert.deepEqual(a.match(/^permissions:\n((?: {2}[^\n]*\n)+)/m)[1].trim().split('\n').map((l) => l.trim().split(' ')[0]), ['issues:', 'contents:']);
   assert.match(a, /^ {2}issues: write/m);
   assert.match(a, /^ {2}contents: write/m);
-  assert.match(a, /^concurrency:\n\s+group: clubOrchestra\n\s+cancel-in-progress: false$/m);
-  assert.match(a, /if: github\.event\.issue\.pull_request == null/);
+  // Strangers never enter the shared queue: the job is filtered first, and only the job holds the group.
+  assert.doesNotMatch(a, /^concurrency:/m);
+  assert.match(a, /^ {4}concurrency:\n {6}group: clubOrchestra\n {6}cancel-in-progress: false$/m);
+  const cond = a.match(/ {4}if: >-\n((?: {6}.*\n)+)/)[1].split('&&').map((p) => p.trim());
+  assert.deepEqual(cond, ['github.event.issue.pull_request == null', "github.event.comment.author_association == 'OWNER'", "github.event.issue.user.login == 'github-actions[bot]'"]);
   assert.match(a, /node src\/cli\.js owner-command state\/data "\$GITHUB_EVENT_PATH" "\$RUNNER_TEMP\/owner-command"/);
   assert.match(a, /gh issue comment "\$num" --body-file "\$out\.reply\.md"/);
   assert.doesNotMatch(code(a), /secrets\.|pull_request_target/);
   for (const b of runBlocks(a)) assert.doesNotMatch(b, /\$\{\{/, b);
-  assert.doesNotMatch(code(a), /github\.event\.comment/); // the comment never appears in the workflow at all
+  assert.doesNotMatch(code(a).slice(code(a).indexOf('steps:')), /github\.event\./); // the comment and issue never reach a step
   for (const l of a.split('\n').filter((x) => /uses:/.test(x))) assert.match(l.trim().replace(/^- /, ''), PINNED, l);
   const pushes = a.split('\n').filter((l) => /\bgit\b.*\bpush\b/.test(l.replace(/#.*$/, '')));
   assert.deepEqual(pushes.map((l) => l.trim()), ['git push origin HEAD:orchestra-state']);

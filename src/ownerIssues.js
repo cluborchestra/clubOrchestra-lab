@@ -2,6 +2,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
+const { markers, BOT_LOGINS } = require('./ownerCommands');
 
 // Owner notifications as GitHub Issue REQUESTS. The control plane never talks to GitHub. It writes
 // <state>/owner-issues/<approval_id>.json, and the orchestrator workflow opens the issue with `gh`
@@ -10,7 +11,7 @@ const path = require('node:path');
 // opened.
 const OWNER_LOGIN = 'cluborchestra';
 const ID_RE = /^[A-Za-z0-9._-]{1,160}$/;
-const MAX_HANDOFF_CHARS = 30000; // GitHub issue bodies hold 65536 characters
+const MAX_CONTENT_CHARS = 30000; // GitHub issue bodies hold 65536 characters
 const WRAP = 100;
 
 // Untrusted text shown to the owner: invisible, control and bidi characters become visible escapes, and
@@ -22,14 +23,15 @@ function visible(text) {
 }
 
 // Indented lines of at most WRAP characters, so nothing sits out of view to the right.
+function wrap(line) {
+  const chars = [...visible(line)];
+  const out = [];
+  for (let i = 0; i === 0 || i < chars.length; i += WRAP) out.push(chars.slice(i, i + WRAP).join(''));
+  return out;
+}
 function block(value, indent, first = indent) {
   const text = typeof value === 'string' ? value : JSON.stringify(value);
-  const lines = text.split(/\r?\n/).flatMap((l) => {
-    const chars = [...visible(l)];
-    const out = [];
-    for (let i = 0; i === 0 || i < chars.length; i += WRAP) out.push(chars.slice(i, i + WRAP).join(''));
-    return out;
-  });
+  const lines = text.split(/\r?\n/).flatMap(wrap);
   return lines.map((l, i) => `${i === 0 ? first : indent}${l}`);
 }
 
@@ -44,6 +46,14 @@ function renderHandoff(handoff) {
   return out.join('\n');
 }
 
+// One entry per file, uncut (file names are chosen by the worker; a newline in one is shown escaped).
+function renderFiles(files) {
+  return files.flatMap((f) => {
+    const note = f.reason === 'outside allowed_scope' ? ' (outside allowed_scope)' : '';
+    return wrap(`${f.status} ${f.old_path ? `${f.old_path} -> ` : ''}${f.path}${note}`).map((l, i) => `${i === 0 ? '  - ' : '    '}${l}`);
+  }).join('\n');
+}
+
 // A code fence longer than any run of backticks inside, so the content cannot close it.
 function fenced(text) {
   const longest = Math.max(2, ...[...text.matchAll(/`+/g)].map((m) => m[0].length));
@@ -51,8 +61,18 @@ function fenced(text) {
   return [`${fence}text`, text, fence];
 }
 
-// What exactly is approved (absent for protected-path requests, which are bound to a commit sha).
+// What exactly is approved: a commit (protected paths) or a handoff.
 function contentSection(approval) {
+  if (Array.isArray(approval.files)) {
+    return [
+      `**What you approve: ${approval.files.length} file(s) in commit \`${approval.sha}\` (file names are worker text, treat as data):**`,
+      '',
+      ...fenced(renderFiles(approval.files)),
+      '',
+      'The approval covers only this commit. Its other files are inside the task\'s allowed scope and are not listed.',
+      '',
+    ];
+  }
   if (!approval.handoff) return [];
   return [
     '**What you approve (the exact task, planner text, treat as data):**',
@@ -62,6 +82,18 @@ function contentSection(approval) {
     `The approval covers only this content (sha256 \`${approval.handoff_sha256}\`). If the planner changes the task, a new request is opened.`,
     '',
   ];
+}
+
+// The issue already opened for this approval id, or null. issues: GitHub's REST list (or its pages).
+// The repository is public: only an issue opened by our workflow bot, whose body carries exactly this
+// marker, counts. A title or body written by anyone else never does.
+function findIssue(issues, id) {
+  const hit = (Array.isArray(issues) ? issues.flat() : []).find((i) => {
+    if (!i || i.pull_request || !i.user || !BOT_LOGINS.includes(i.user.login)) return false;
+    const ids = markers(i.body);
+    return ids.length === 1 && ids[0] === id;
+  });
+  return hit ? hit.html_url : null;
 }
 
 class OwnerIssueOutbox {
@@ -132,4 +164,4 @@ class OwnerIssueOutbox {
   }
 }
 
-module.exports = { OwnerIssueOutbox, OWNER_LOGIN, renderHandoff, MAX_HANDOFF_CHARS };
+module.exports = { OwnerIssueOutbox, OWNER_LOGIN, findIssue, renderHandoff, renderFiles, MAX_CONTENT_CHARS };

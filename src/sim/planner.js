@@ -49,7 +49,7 @@ class SimPlanner extends PlannerAdapter {
       repo: this.repo,
       branch_policy: 'feature branch -> PR; no direct main commits',
       starting_sha: view.last_verified_sha,
-      allowed_scope: ['sim workspace'],
+      allowed_scope: ['work/**'],
       forbidden_scope: ['network', 'secrets', 'other repos'],
       acceptance_criteria: [`${step.objective} is done`],
       required_tests: ['unit'],

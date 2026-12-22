@@ -121,16 +121,16 @@ only that one. The worker key is never available there.
     are lost with it. Serialisation prevents this. Lot 3 must also treat a rejected state push
     after a model call as an alert, not a silent retry. **This is why provider-side budgets are
     MANDATORY in Lot 3 (§6):** they are the only cap that holds even if our ledger under-counts.
-  - **Pending runs (finding, Lot 2b):** GitHub keeps at most **one pending** run per concurrency
+  - **Pending runs (finding, Lot 2b; closed for skipped runs 2026-12-22):** GitHub keeps at most **one pending** run per concurrency
     group. A newer queued run **cancels** the older pending one.
-    - Today `concurrency` is set at workflow level in `orchestrator.yml`, so PR-CI-triggered
-      orchestrator runs also enter the group, even though their job is then skipped. They can cancel
-      a pending real ingest run.
-    - So can a long reviewer wait in Lot 3 (approval held while other CI runs complete).
+    - `concurrency` therefore sits on the job in `orchestrator.yml` and `approval.yml`, not on the
+      workflow. PR CI, a disabled orchestrator and comments from anyone but the owner are filtered by
+      the job's `if` and never enter the group. *Not verified on GitHub yet* (static tests only).
+    - Still possible: two real runs (a `co/` CI result and an owner `/approve`) queued behind a running
+      one, or a long reviewer wait in Lot 3. If `/approve` gets no bot reply, comment again.
     - A cancelled run means a lost `workflow_run` event: no double spend, but the loop stalls
       until reconcile or a re-run.
-    - **Recommendation for Lot 3, not changed here:** move `concurrency` to the `ingest` job
-      (skipped jobs then never enter the group), and add the planned watchdog (reconcile on stall).
+    - **Still open for Lot 3:** the planned watchdog (reconcile on stall).
 - **The day is UTC.** `spent_usd_today` resets at 00:00 UTC, computed from the clock as
   `new Date(now).toISOString()`, whatever offset the clock reports. Tested at the boundary and with
   ±02:00 offsets. Call budgets (`max_calls_per_task`) never reset.
@@ -185,8 +185,11 @@ example). This is intentional, not a counting error:
 - **Protected paths** (`src/protectedPaths.js`): the worker must never change its own rules.
   - **The floor is hard-coded, and the guard protects itself (PRE3b):** `src/**` (including
     `protectedPaths.js`, `gitDiff.js`, `ownerCommands.js`, `controlPlane.js`, `states.js`),
-    `test/support/**`, `.gitattributes` and `.gitmodules` (they change how git interprets paths
-    and content). Worker tasks write to `work/`. The core rules are also listed by name:
+    `.gitattributes` and `.gitmodules` (they change how git interprets paths and content). Since
+    2026-12-22 also the code that judges the worker (`test/**`, `harness/**`) and, at any depth, files
+    that change what npm runs (`.npmrc`, `npm-shrinkwrap.json`, `node_modules/`), what git shows
+    (`.gitignore`) or what an agent is told (`CLAUDE.md`, `AGENTS.md`, `.claude/**`, `.codex/**`,
+    `.mcp.json`). Worker tasks write to `work/`. The core rules are also listed by name:
     `.github/**`, `config/**`, `src/escalation.js`,
     `src/agents/spendGuard.js`, `src/agents/limits.js`, `src/agents/live.js`, `src/fileLock.js`,
     `test/support/no-network.js`, `package.json`, `package-lock.json`, `docs/PROJECT_STATUS.json`,
@@ -195,6 +198,8 @@ example). This is intentional, not a counting error:
   - **When it is checked:** after the CI result, on the real diff `base..head` computed by the
     control plane (`src/gitDiff.js`: `git diff --raw -z -M`). It covers additions, deletions,
     renames in and out, mode changes, and symlinks whose target is protected or leaves the repo.
+  - **The task's `allowed_scope` is enforced on the same diff:** exact paths or `dir/**`; anything else
+    matches nothing. A file outside it fails the attempt (feedback to the planner, breaker after 3).
   - **Matching** is case-insensitive. `../`, absolute and unclear paths count as protected.
   - **Touching a protected path:** the result is held as OWNER/security in `WAITING_APPROVAL`, and
     the issue lists the files. Approved → review; denied → BLOCKED. A diff that cannot be computed →
@@ -219,7 +224,12 @@ example). This is intentional, not a counting error:
   - the first line is exactly `/approve` or `/deny` (not quoted, indented or fenced);
   - the action is `created`.
 
-  Everything else is ignored and audit-logged (outcome and ids only, never the text), with no reply.
+  Everything else is ignored, with no reply. Comments from anyone but the owner, or on an issue the bot
+  did not open, do not start the job at all. What the job ignores is audit-logged (outcome and ids only,
+  never the text).
+
+  The orchestrator reuses an existing issue only if our bot opened it and it carries the exact marker
+  (`owner-issue-find`). An issue with the right title written by somebody else is never used.
 
   Workflow:
   - `permissions: issues: write, contents: write`; no secrets; no `pull_request_target`;
@@ -238,7 +248,9 @@ example). This is intentional, not a counting error:
     work under a new id is classified afresh;
   - the issue shows every field of the handoff uncut. Invisible and bidi characters are shown as
     escapes, long lines are wrapped, and planner text cannot close the block or forge the marker. A
-    handoff too large to show in full is BLOCKED.
+    handoff too large to show in full is BLOCKED;
+  - a protected-path approval covers one commit sha. The issue lists every protected and out-of-scope
+    file uncut; too many to show is BLOCKED.
 
   The decision text is stored as data (`decision_reason`) and never reaches the planner or worker
   (tested).

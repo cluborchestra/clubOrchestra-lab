@@ -18,9 +18,24 @@ const FLOOR = Object.freeze([
   '.github/**',
   'config/**',
   'src/**',
-  'test/support/**',
-  '.gitattributes',
+  'harness/**',
+  'test/**', // CI judges the worker with these tests
   '.gitmodules',
+  // At any depth: files that change what git shows, what npm runs, or what an agent is told.
+  '**/.gitattributes',
+  '**/.gitignore',
+  '**/.npmrc',
+  '**/npm-shrinkwrap.json', // npm ci prefers it over package-lock.json
+  '**/node_modules/**',
+  '**/CLAUDE.md',
+  '**/CLAUDE.local.md',
+  '**/AGENTS.md',
+  '**/AGENTS.override.md',
+  '**/.claude/**',
+  '**/.codex/**',
+  '**/.mcp.json',
+  '.vscode/**',
+  'SECURITY_MODEL.md',
   'src/escalation.js',
   'src/agents/spendGuard.js',
   'src/agents/limits.js',
@@ -50,6 +65,10 @@ function normalize(p) {
 function matches(normalized, pattern) {
   const n = normalized.toLowerCase();
   const pat = pattern.toLowerCase();
+  if (pat.startsWith('**/')) { // any depth: try the rest of the pattern at every directory level
+    const parts = n.split('/');
+    return parts.some((_, i) => matches(parts.slice(i).join('/'), pat.slice(3)));
+  }
   if (pat.endsWith('/**')) {
     const dir = pat.slice(0, -3);
     return n === dir || n.startsWith(`${dir}/`);
@@ -103,4 +122,15 @@ function protectedChanges(changes, patterns = FLOOR) {
   return touched;
 }
 
-module.exports = { FLOOR, normalize, isProtected, protectedChanges, loadProtection, validateProtection, DEFAULT_CONFIG };
+// A task's allowed_scope: exact repository paths, or dir/** for everything below dir. Anything else
+// (globs, "dir/", a missing list) matches nothing, so an unclear scope allows nothing.
+function inScope(file, scope) {
+  return Array.isArray(scope) && scope.some((s) => typeof s === 'string' && (s.endsWith('/**') ? s.length > 3 && file.startsWith(s.slice(0, -2)) : file === s));
+}
+
+// The changes that leave the task's allowed_scope (a rename counts on both sides).
+function outOfScope(changes, scope) {
+  return changes.filter((c) => !inScope(c.path, scope) || (c.old_path && !inScope(c.old_path, scope)));
+}
+
+module.exports = { FLOOR, normalize, isProtected, inScope, outOfScope, protectedChanges, loadProtection, validateProtection, DEFAULT_CONFIG };

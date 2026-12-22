@@ -4,24 +4,22 @@
 # The repository is PUBLIC: anyone can comment, so the rules live in src/ownerCommands.js and are
 # tested there. A comment counts only from an allowlisted approver with author_association OWNER, on an
 # issue opened by the clubOrchestra bot (hidden approval-id marker, recorded in our outbox), for a still
-# pending approval, with `/approve` or `/deny` as the exact first line. Everything else is ignored and
-# audit-logged, with no reply.
+# pending approval, with `/approve` or `/deny` as the exact first line. Everything else is ignored, with
+# no reply. Comments from anyone but the owner, or on an issue the bot did not open, do not even start
+# the job: they never enter the shared queue and never write to orchestra-state.
 #
 # Safety:
 #   - permissions: issues: write + contents: write, nothing else; no secrets, no API keys
 #   - never pull_request_target; issue comments on pull requests are skipped
 #   - comment and issue text never reach a shell (the CLI reads $GITHUB_EVENT_PATH; this file only
 #     reads our own result files) and never reach the planner or worker
-#   - same concurrency group as the orchestrator: both write orchestra-state
+#   - same concurrency group as the orchestrator: both write orchestra-state. The group is on the job, so
+#     a skipped run cannot push a pending /approve or orchestrator run out of the queue
 name: Approval
 
 on:
   issue_comment:
     types: [created]
-
-concurrency:
-  group: clubOrchestra
-  cancel-in-progress: false
 
 permissions:
   issues: write # reply to and close the decided issue
@@ -29,7 +27,13 @@ permissions:
 
 jobs:
   decide:
-    if: github.event.issue.pull_request == null
+    if: >-
+      github.event.issue.pull_request == null &&
+      github.event.comment.author_association == 'OWNER' &&
+      github.event.issue.user.login == 'github-actions[bot]'
+    concurrency:
+      group: clubOrchestra
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

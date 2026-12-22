@@ -8,8 +8,8 @@ const { HANDOFF_REQUIRED, handoffDigest } = require('./handoff');
 const { assertPlannerAdapter, assertWorkerAdapter } = require('./agents/adapter');
 const { AgentHaltError } = require('./agents/errors');
 const { decide } = require('./escalation');
-const { OwnerIssueOutbox, renderHandoff, MAX_HANDOFF_CHARS } = require('./ownerIssues');
-const { protectedChanges, loadProtection } = require('./protectedPaths');
+const { OwnerIssueOutbox, renderHandoff, renderFiles, MAX_CONTENT_CHARS } = require('./ownerIssues');
+const { protectedChanges, outOfScope, loadProtection } = require('./protectedPaths');
 const ID_RE = /^[A-Za-z0-9._-]{1,100}$/;
 const NEEDS_HUMAN = 'NEEDS_HUMAN';
 
@@ -255,7 +255,7 @@ class ControlPlane {
       }
       if (answer !== 'approved') {
         // The owner must be able to read everything they approve: never ask with cut content.
-        if (renderHandoff(handoff).length > MAX_HANDOFF_CHARS) {
+        if (renderHandoff(handoff).length > MAX_CONTENT_CHARS) {
           s.next_safe_action = `${NEEDS_HUMAN}: handoff is too large to show the owner in full`;
           tx('BLOCKED', { task_id: handoff.task_id, reason: 'handoff too large for an owner decision (fail closed)' });
           return;
@@ -440,14 +440,26 @@ class ControlPlane {
     // Protected paths: the real diff of the worker's commit, computed here (never the worker's report).
     if (this.diffs && !(s.protected_approved && s.protected_approved.sha === ev.sha)) {
       let touched;
+      let outside;
       try {
-        touched = protectedChanges(await this.diffs.changes(s.expected_sha, ev.sha), this.protection.patterns);
+        const changes = await this.diffs.changes(s.expected_sha, ev.sha);
+        touched = protectedChanges(changes, this.protection.patterns);
+        outside = outOfScope(changes, s.current_task.allowed_scope);
       } catch (err) {
         s.next_safe_action = `${NEEDS_HUMAN}: cannot compute diff ${s.expected_sha}..${ev.sha}`;
         tx('BLOCKED', { event_id: ev.event_id, task_id: ev.task_id, reason: `diff unavailable (fail closed): ${err.message}` });
         return;
       }
-      if (touched.length > 0) return this._holdForOwner(s, tx, ctx, note, ev, touched);
+      if (touched.length > 0) {
+        // The owner decides on the commit, so they also see its other files outside the task's scope.
+        const scopeOnly = outside.filter((c) => !touched.some((t) => t.path === c.path));
+        const files = [...touched, ...scopeOnly.map((c) => ({ status: c.status, path: c.path, ...(c.old_path ? { old_path: c.old_path } : {}), reason: 'outside allowed_scope' }))];
+        return this._holdForOwner(s, tx, ctx, note, ev, files);
+      }
+      if (outside.length > 0) {
+        const names = outside.slice(0, 10).map((c) => JSON.stringify(c.path)).join(', ').slice(0, 500);
+        return this._fail(s, tx, ctx, note, ev, [`${outside.length} file(s) outside allowed_scope: ${names}`]);
+      }
     }
     if (ev.status !== 'success') return this._fail(s, tx, ctx, note, ev, ['CI did not succeed']);
     let rejection;
@@ -462,25 +474,36 @@ class ControlPlane {
     this._completeTask(s, tx, ev, `CI passed and planner accepted at ${ev.sha}`);
   }
 
+  // An approval of protected paths counts only for that exact commit.
+  _commitApproval(a, ev) {
+    if (!isPlainObject(a) || a.sha !== ev.sha) return 'pending';
+    return this._approvalDecision(a, { task_id: ev.task_id, action: 'protected_paths' });
+  }
+
   // A worker commit touched protected paths: hold the CI result for the owner (OWNER/security).
   _holdForOwner(s, tx, ctx, note, ev, touched) {
     const id = `${ev.task_id}.protected.${ev.sha.slice(0, 12)}`;
     const files = touched.map((t) => `${t.status} ${t.old_path ? `${t.old_path} -> ` : ''}${t.path}`);
     const existing = this.store.readApproval(id);
-    const answer = this._approvalDecision(existing, { task_id: ev.task_id, action: 'protected_paths' });
+    const answer = this._commitApproval(existing, ev);
     if (answer === 'denied') {
       s.next_safe_action = `${NEEDS_HUMAN}: protected-path change ${id} denied`;
       tx('BLOCKED', { event_id: ev.event_id, task_id: ev.task_id, reason: `owner denied protected-path change ${id}` });
       return;
     }
     rememberOwnerTask(s, ev.task_id, 'security');
+    if (renderFiles(touched).length > MAX_CONTENT_CHARS) {
+      s.next_safe_action = `${NEEDS_HUMAN}: commit ${ev.sha} touches too many protected files to show the owner in full`;
+      tx('BLOCKED', { event_id: ev.event_id, task_id: ev.task_id, reason: `${touched.length} protected files, too many for an owner decision (fail closed)` });
+      return;
+    }
     note({ kind: 'protected_paths_touched', event_id: ev.event_id, task_id: ev.task_id, actor: this.actor, sha: ev.sha, files });
     Object.assign(s, { held: { event: clone(ev), approval_id: id }, current_owner: 'human', next_safe_action: `await owner decision ${id} (security: protected paths)` });
     tx('WAITING_APPROVAL', { event_id: ev.event_id, task_id: ev.task_id, reason: `OWNER/security (policy): protected paths touched: ${files.join(', ')}` });
     if (!existing) {
       const record = {
         approval_id: id, task_id: ev.task_id, action: 'protected_paths', category: 'security', decided_by: 'policy',
-        reason: `worker commit ${ev.sha} touches protected paths: ${files.join(', ')}`, files: touched, sha: ev.sha,
+        reason: `worker commit ${ev.sha} touches protected paths; ${touched.length} file(s) need your decision`, files: touched, sha: ev.sha,
         requested_at: this.now(), requested_by: 'control-plane', status: 'pending', approved_by: null, approved_at: null,
       };
       ctx.afterCommit.push(() => {
@@ -494,7 +517,7 @@ class ControlPlane {
   // WAITING_APPROVAL for a held CI result: approved -> back to WAITING_EVENT and on to review.
   async _stepHeldResult(s, tx, ctx, note) {
     const { event: ev, approval_id: id } = s.held;
-    const answer = this._approvalDecision(this.store.readApproval(id), { task_id: ev.task_id, action: 'protected_paths' });
+    const answer = this._commitApproval(this.store.readApproval(id), ev);
     if (answer === 'denied') {
       Object.assign(s, { held: null, next_safe_action: `${NEEDS_HUMAN}: protected-path change ${id} denied` });
       tx('BLOCKED', { event_id: ev.event_id, task_id: ev.task_id, reason: `owner denied protected-path change ${id}` });

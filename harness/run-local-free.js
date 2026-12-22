@@ -36,7 +36,7 @@ const { GitRefs } = require('../src/gitRefs');
 const { GitDiff } = require('../src/gitDiff');
 const { taskBranch } = require('../src/policy');
 const { ingestWorkflowRun } = require('../src/ingest');
-const { isProtected } = require('../src/protectedPaths');
+const { isProtected, inScope } = require('../src/protectedPaths');
 const { WorkerAdapter } = require('../src/agents/adapter');
 const { AgentPlanner, AgentWorker, WORKER_SYSTEM } = require('../src/agents/modelAgents');
 const { CodexExecClient } = require('../src/agents/codexExec');
@@ -203,10 +203,6 @@ function judgeCodexLogin(res) {
 }
 
 // ---- worker wrapper: Claude edits, the RUNNER commits ------------------------------------------------
-function inScope(file, scope) {
-  return scope.some((s) => (s.endsWith('/**') ? file.startsWith(s.slice(0, -2)) : file === s));
-}
-
 class CommitWorker extends WorkerAdapter {
   constructor({ inner, git, clone, log, runTests }) {
     super();
@@ -223,7 +219,7 @@ class CommitWorker extends WorkerAdapter {
     const ignored = ignoredFiles(this.git, this.clone);
     if (ignored.length) throw new RunStop('IGNORED_WRITE', ignored.join(', ').slice(0, 300));
     this.git(this.clone, ['add', '-A']);
-    const files = this.git(this.clone, ['diff', '--cached', '--name-only']).split('\n').filter(Boolean);
+    const files = this.git(this.clone, ['diff', '--cached', '--name-only', '--no-renames']).split('\n').filter(Boolean);
     if (files.length === 0) throw new RunStop('NO_CHANGES');
     const outside = files.filter((f) => !inScope(f, h.allowed_scope) || isProtected(f));
     if (outside.length) throw new RunStop('SCOPE_VIOLATION', outside.join(', '));

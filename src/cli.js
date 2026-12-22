@@ -11,6 +11,7 @@
 //   node src/cli.js deny <dir> <approval_id> --by <name>
 //   node src/cli.js reset <dir> --by <name>     human reset BLOCKED -> IDLE
 //   node src/cli.js owner-issues <dir> <outDir>        write <id>.title/<id>.md per unopened owner issue; print ids
+//   node src/cli.js owner-issue-find <issues.json> <id> print the URL of the bot's issue for this id, if any
 //   node src/cli.js owner-issue-opened <dir> <id> <url> record the opened issue URL (idempotent)
 //   node src/cli.js owner-command <dir> <issue_comment event.json> <outPrefix>
 //       approval workflow: evaluate /approve or /deny (src/ownerCommands.js); on a reply writes
@@ -28,7 +29,7 @@ const { SimWorker } = require('./sim/worker');
 const { OutboxWorker } = require('./outboxWorker');
 const { GitRefs } = require('./gitRefs');
 const { ingestWorkflowRun } = require('./ingest');
-const { OwnerIssueOutbox } = require('./ownerIssues');
+const { OwnerIssueOutbox, findIssue } = require('./ownerIssues');
 const { GitDiff } = require('./gitDiff');
 const { evaluateOwnerComment } = require('./ownerCommands');
 const { loadProtection } = require('./protectedPaths');
@@ -148,6 +149,13 @@ async function main(argv) {
       }
       return 0;
     }
+    case 'owner-issue-find': {
+      const [file, id] = args;
+      if (!file || !id) throw new Error('usage: owner-issue-find <issues.json> <id>');
+      const url = findIssue(JSON.parse(fs.readFileSync(file, 'utf8')), id);
+      if (url) console.log(url);
+      return 0;
+    }
     case 'owner-issue-opened': {
       const [dir, id, url] = args;
       new OwnerIssueOutbox(dir).markOpened(id, url);
@@ -190,7 +198,7 @@ async function main(argv) {
       return 0;
     }
     default:
-      console.error('usage: node src/cli.js <demo|demo-approval|init|run|status|approve|deny|reset|ingest|owner-issues|owner-issue-opened|owner-command|check-claude-version> ...');
+      console.error('usage: node src/cli.js <demo|demo-approval|init|run|status|approve|deny|reset|ingest|owner-issues|owner-issue-find|owner-issue-opened|owner-command|check-claude-version> ...');
       return 2;
   }
 }

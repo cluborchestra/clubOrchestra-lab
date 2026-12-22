@@ -26,7 +26,7 @@ raunverulegir agentar eru til, engir lyklar, og eytt hefur verið 0 USD.
 | PRE3 (verndaðar slóðir, `/approve`, fest CLI) | ACCEPTED (2026-10-06) |
 | PRE3b (vörnin ver sjálfa sig: `src/**`, `test/support/**`, `.gitattributes`, `.gitmodules`) | ACCEPTED (2026-10-06) |
 | CO-P3-FREE-001 (frí leið: Claude Max + ChatGPT/Codex) | ACCEPTED (PM 2026-10-07) |
-| CO-P3-FREE-002 (staðbundinn runner + keyrsluskrifta) | Í QA: 18 ný próf (fölsuð CLI); 173/173 græn (182/182 með samþykkisbindingu á sömu grein). Ekkert módelkall. Próf 1 bíður þess að Ási ræsi það |
+| CO-P3-FREE-002 (staðbundinn runner + keyrsluskrifta) | Í QA: 18 ný próf (fölsuð CLI); 173/173 græn (186/186 með öryggislagfæringum á `fix/co-p3-free-002-worker-isolation`). Ekkert módelkall. Próf 1 bíður þess að Ási ræsi það |
 
 Tvítekningarprófið er VERIFIED í dry-run; live-útgáfan er frestuð (B5).
 

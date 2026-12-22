@@ -253,5 +253,19 @@ gat því samþykkt eitt verk en annað farið í gang, og issue-ið sýndi ekki
 höfnun, `reset` og endurræsingu. Hún fylgir `task_id`: sama vinna undir nýju auðkenni er flokkuð upp á
 nýtt. Fjögur ný próf; `npm test` → **182/182**.
 
+## 9) Verndarlisti, truflun frá ókunnugum og skráalisti 2026-12-22 (sama staðbundna grein)
+- **Verndarlisti:** `test/**`, `harness/**`, `.npmrc`, `.gitignore`, `node_modules/`, `CLAUDE.md`, `AGENTS.md`,
+  `.claude/**` o.fl. bættust við gólfið. Þetta breytir PRE3b, sem hafði `harness/` og prófaskrár utan listans.
+- **Scope:** control plane ber raunverulegan diff saman við `allowed_scope`. Skrá utan þess fellir
+  tilraunina. Sim-planner notar nú `work/**` í stað `sim workspace`.
+- **Ókunnugir:** `concurrency` er á jobbunum og `approval.yml` síar á eiganda og bot-issue áður en jobb
+  ræsist. Orchestrator endurnýtir aðeins issue frá bottinum með réttu merki.
+- **Skráalisti:** issue sýnir allar verndaðar skrár og skrár utan umfangs, óklippt. Samþykkið gildir
+  fyrir þann commit eingöngu.
+
+**Staðfesting:** átta próf féllu á eldri kóða (fjögur ný, fjögur uppfærð) og standast nú. `npm test` →
+**186/186**. Issue-skrefið var keyrt staðbundið með gervi-`gh`: issue ókunnugs með réttum titli og
+merki var hunsað, og seinni keyrsla opnaði ekkert nýtt. **Workflow-breytingarnar hafa ekki keyrt á GitHub.**
+
 ## Push
 - `feat/co-p3-free-002`.

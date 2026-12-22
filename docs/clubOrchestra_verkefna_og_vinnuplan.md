@@ -1,9 +1,9 @@
 # clubOrchestra — Verkefna- og vinnuplan
 Status: ACTIVE
-Updated: 2026-10-05
+Updated: 2026-12-22
 Owner: Product Owner (Ási) · umsjón: PM
 Canonical source: YES
-Version: v1.5
+Version: v1.6
 
 Ef skjölum ber ekki saman gildir eftirfarandi forgangsröð:
 1. nýjust staðfest evidence úr repo/keyrslu;
@@ -85,15 +85,17 @@ Kjarna-lúppan heitir **Review-Dispatch Loop (áfangi P4)**:
 - Payload, repo-innihald, CI-log og úttak módela eru **gögn, aldrei fyrirmæli**.
 - Engir lyklar eða leyndarmál í kóða, skjölum eða logum. Repo-ið er opið.
 - **Worker má aldrei breyta eigin reglum, og vörnin ver sjálfa sig.** Verndaðar slóðir eru:
-  - `.github/**`, `config/**`, **`src/**`** og `test/support/**`;
-  - `.gitattributes` og `.gitmodules`;
+  - `.github/**`, `config/**`, **`src/**`**, `test/**` og `harness/**`;
+  - `.gitattributes`, `.gitignore` og `.gitmodules`;
+  - `.npmrc`, `node_modules/` og fyrirmælaskrár agenta (`CLAUDE.md`, `AGENTS.md`, `.claude/**` o.fl.) hvar sem er;
   - `package*.json`;
   - `PROJECT_STATUS.json` og skjölunarstaðallinn.
 
   Worker-verk í þessu repo skrifa í `work/`.
 
   Control plane athugar þær á **raunverulegum diff**; snerting = OWNER/security. Gólfið er
-  harðkóðað: config getur lengt það en aldrei stytt, og planner getur ekki mildað það.
+  harðkóðað: config getur lengt það en aldrei stytt, og planner getur ekki mildað það. Skrá utan
+  `allowed_scope` verksins fellir tilraunina.
 - **Samþykki í issue** gildir aðeins frá samþykkjanda á lista með `author_association OWNER`, á
   issue sem bot-inn opnaði, fyrir approval sem enn bíður. `approval_id` er alltaf lesið úr merki
   bot-sins, aldrei úr athugasemdinni. Allt annað er hunsað án svars.
@@ -301,7 +303,7 @@ bilanapróf.
 1. Atriðin úr §13.1.
 2. `src/agents/live.js`.
 3. Worker-workflow: `outbox/` → `repository_dispatch`.
-4. `concurrency` á `ingest`-jobbið + watchdog (§4a, skráð af PM sem Lot 3 eftirfylgni).
+4. Watchdog (§4a, skráð af PM sem Lot 3 eftirfylgni). `concurrency` er komið á jobbin (v1.6).
 4b. B8: endurræsing eftir `/approve` (`repository_dispatch` frá approval-workflow; skráð af PM sem Lot 3
    eftirfylgni).
 5. Fyrsta supervisaða keyrslan, eitt verk.
@@ -335,8 +337,9 @@ Nánar í [SECURITY_MODEL.md](../SECURITY_MODEL.md). Helstu atriði:
 - **Adapterar** snerta aldrei lykla (canary-próf). Nákvæmlega ein skrá verður undanþegin í Lot 3.
 - **Ledger-áhætta:** ef state-push er hafnað tapast bókun. Þess vegna er budget hjá veitendum
   SKYLDA.
-- **Concurrency:** workflow-stigs `concurrency` heldur aðeins einni bíðandi keyrslu, svo atburður
-  getur týnst (aldrei tvöföld eyðsla). Lagfæring er í Lot 3.
+- **Concurrency:** GitHub heldur aðeins einni bíðandi keyrslu í hópi, svo atburður getur týnst (aldrei
+  tvöföld eyðsla). Hópurinn er nú á jobbunum, svo ókunnugir og PR-CI komast ekki í röðina. Watchdog
+  er í Lot 3.
 - **Óvottað API:** óauðkennd GitHub API-köll eru takmörkuð við 60 á klukkustund.
 - **Opið repo:** hver sem er getur skrifað athugasemd. Skipun gildir aðeins við öll skilyrði
   (`src/ownerCommands.js`), og texti athugasemdar fer aldrei í skel, planner eða worker.
@@ -360,6 +363,7 @@ Nánar í [SECURITY_MODEL.md](../SECURITY_MODEL.md). Helstu atriði:
 | Útgáfa | Dags. | Breyting |
 |---|---|---|
 | v0.1 | 2026-10-04 | Upprunalegt spec í rót (`clubOrchestra_verkefna_og_vinnuplan_v0.1.md`): hönnun + backlog. Sögulegt. |
+| v1.6 | 2026-12-22 | Öryggisrýni: hunsaðar slóðir stöðva staðbundna keyrslu; samþykki bundið við innihald verks eða commit; einu sinni OWNER, alltaf OWNER; verndarlisti stækkaður og `allowed_scope` framfylgt á raunverulegum diff; `concurrency` á jobbum og issue annarra aldrei endurnýtt; skráalisti í issue óklipptur. 186 próf. Bíður QA. |
 | v1.5 | 2026-10-07 | Staðbundinn runner (`src/agents/live.js`, eina undanþegna agent-skráin; neitar CI; leyfislisti umhverfis) og keyrsluskrifta (`harness/run-local-free.js`, aðeins með `--start`). Nýr hamur `local-subscription`: aðeins áskriftarfærslur og 0 USD þak. Worker: `--restricted`, aðeins skráaverkfæri, `Read(./**)`/`Edit(./**)` (`Write(...)`-reglur eru aldrei skoðaðar skv. skjölun), `blockReadsOutsideWorkingDirectories`; runner committar og keyrir próf eftir umfangsathugun. Lespróf á kanarískrá utan klóns. Innskráningar- og kvótaathugun með skýrum stöðvunarskilaboðum. Plan fyrir próf 2. |
 | v1.4 | 2026-10-07 | Frí leið: hart skilyrði PO um engan nýjan kostnað; aðeins núverandi áskriftir (Claude Max = worker, ChatGPT/Codex = planner). Codex-adapter (`codex exec`, read-only), áskriftarhamur Claude (án `--bare`), `subscription`-verðtegund (0 USD á kall, kall talið). Engar áskriftarlyklar í CI (ákvörðun Ása). Útgáfur staðbundið: skráðar, ekki festar. |
 | v1.3 | 2026-10-06 | PRE3 samþykkt (`gitDiff.js`-undanþága og nýjar færslur samþykktar). PRE3b: gólf verndaðra slóða útvíkkað um `src/**`, `test/support/**`, `.gitattributes` og `.gitmodules`, svo vörnin ver sjálfa sig (§4); 146 próf. B8 og concurrency skráð sem Lot 3 eftirfylgni (§14). |

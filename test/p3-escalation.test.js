@@ -12,7 +12,7 @@ const { ControlPlane, approvalIdFor } = require('../src/controlPlane');
 const { SimPlanner } = require('../src/sim/planner');
 const { SimWorker } = require('../src/sim/worker');
 const { decide, plannerDecision, OWNER_CATEGORIES } = require('../src/escalation');
-const { OwnerIssueOutbox } = require('../src/ownerIssues');
+const { OwnerIssueOutbox, findIssue } = require('../src/ownerIssues');
 const { AgentPlanner, AgentWorker } = require('../src/agents/modelAgents');
 const { OpenAIResponsesClient } = require('../src/agents/openaiResponses');
 const { ClaudeCodeHeadlessClient } = require('../src/agents/claudeCode');
@@ -193,12 +193,39 @@ test('cli owner-issues / owner-issue-opened: what the orchestrator workflow runs
   assert.ok(transitions(s.cp).includes('RUNNING->WAITING_APPROVAL'));
 });
 
+test('owner-issue-find: only the bot issue with this exact marker is reused, never a stranger\'s issue', async () => {
+  const id = 'CO-E-1.implement.0123456789ab';
+  const url = (n) => `https://github.com/cluborchestra/clubOrchestra-lab/issues/${n}`;
+  const mark = (x) => `<!-- clubOrchestra:approval_id=${x} -->`;
+  const bot = { login: 'github-actions[bot]', type: 'Bot' };
+  const issues = [
+    { html_url: url(1), title: `[clubOrchestra] Owner decision needed: ${id} (scope)`, body: mark(id), user: { login: 'stranger', type: 'User' } },
+    { html_url: url(2), title: id, body: `${mark(id)}\n${mark('X.deploy')}`, user: bot },
+    { html_url: url(3), title: id, body: 'no marker', user: bot },
+    { html_url: url(4), title: id, body: mark(`${id}0`), user: bot },
+    { html_url: url(5), title: id, body: mark(id), user: bot, pull_request: {} },
+  ];
+  assert.equal(findIssue(issues, id), null);
+  assert.equal(findIssue([issues, [{ html_url: url(6), body: mark(id), user: bot }]], id), url(6)); // paginated pages
+  assert.equal(findIssue(null, id), null);
+  const file = path.join(tmpDir('esc-find'), 'issues.json');
+  fs.writeFileSync(file, JSON.stringify([issues]));
+  const lines = [];
+  const log = console.log;
+  console.log = (x) => lines.push(String(x));
+  try { assert.equal(await main(['owner-issue-find', file, id]), 0); } finally { console.log = log; }
+  assert.deepEqual(lines, []);
+});
+
 test('workflow: owner issues opened with gh + GITHUB_TOKEN, assigned to cluborchestra, files not shell text', () => {
   const o = fs.readFileSync(path.join(__dirname, '..', '.github', 'workflows', 'orchestrator.yml'), 'utf8');
   assert.match(o, /^permissions:\n\s+contents: write[^\n]*\n\s+issues: write/m);
   assert.match(o, /GH_TOKEN: \$\{\{ github\.token \}\}/);
   assert.match(o, /node src\/cli\.js owner-issues state\/data "\$out"/);
   assert.match(o, /gh issue create --title "\$\(cat "\$out\/\$id\.title"\)" --body-file "\$out\/\$id\.md" --assignee cluborchestra/);
+  assert.match(o, /issues\?creator=github-actions%5Bbot%5D&state=all/);
+  assert.match(o, /node src\/cli\.js owner-issue-find "\$out\/issues\.json" "\$id"/);
+  assert.doesNotMatch(o, /gh issue list|in:title/); // a title anyone can write is never used as a match
   assert.match(o, /node src\/cli\.js owner-issue-opened state\/data "\$id" "\$url"/);
   assert.doesNotMatch(o, /secrets\./);
   const step = o.slice(o.indexOf('- name: Open owner-decision issues'), o.indexOf('- name: Push state'));

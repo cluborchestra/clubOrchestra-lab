@@ -57,7 +57,9 @@ test('orchestrator: disabled unless ORCHESTRATOR_ENABLED == "true"; only push-CI
 test('orchestrator: state-branch pattern; never pushes to main; single writer', async () => {
   const o = wf('orchestrator.yml');
   assert.match(o, /workflow_run:\n\s+workflows: \[CI\]\n\s+types: \[completed\]/);
-  assert.match(o, /^concurrency:\n\s+group: clubOrchestra\n\s+cancel-in-progress: false$/m);
+  // On the job, not the workflow: a skipped run must never enter the queue and push out a real one.
+  assert.doesNotMatch(o, /^concurrency:/m);
+  assert.match(o, /^ {4}concurrency:\n {6}group: clubOrchestra\n {6}cancel-in-progress: false$/m);
   assert.match(o, /ref: orchestra-state\n\s+path: state/);
   assert.match(o, /node src\/cli\.js ingest state\/data "\$GITHUB_EVENT_PATH" --git-dir \.git --repo "\$REPO"/);
   assert.match(o, /working-directory: state[\s\S]*git push origin HEAD:orchestra-state/);
